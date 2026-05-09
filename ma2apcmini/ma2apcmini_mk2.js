@@ -148,7 +148,7 @@ if (wing == 1) {
   ];
 }
 
-for (i = 48; i <= 56; i++) {
+for (var i = 48; i <= 56; i++) {
   //fader time set
   faderTime[i] = process.hrtime();
 }
@@ -200,7 +200,7 @@ function interval() {
 
 //midi clear function
 function midiclear() {
-  for (i = 0; i < 120; i++) {
+  for (var i = 0; i < 120; i++) {
     ledmatrix[i] = 0;
     output.send("noteon", { note: i, velocity: 0, channel: 0 });
     sleep(10, function () {});
@@ -256,11 +256,11 @@ sleep(1000, function () {
 });
 
 //clear led matrix and led status - display .2
-for (i = 100; i < 120; i++) {
+for (var i = 100; i < 120; i++) {
   output.send("noteon", { note: i, velocity: 0, channel: 0 });
 }
 
-for (i = 0; i < 90; i++) {
+for (var i = 0; i < 90; i++) {
   output.send("noteon", {
     note: i,
     velocity: ledmatrix[i],
@@ -513,9 +513,9 @@ input.on("cc", function (msg) {
   if (!client || client.readyState !== client.OPEN) return;
   var diff = process.hrtime(faderTime[msg.controller]);
   if (
-    (diff[0] * NS_PER_SEC + diff[1] >= 50000000) |
-    (msg.value == 0) |
-    (msg.value == 127)
+    diff[0] * NS_PER_SEC + diff[1] >= 50000000 ||
+    msg.value == 0 ||
+    msg.value == 127
   ) {
     faderTime[msg.controller] = process.hrtime();
 
