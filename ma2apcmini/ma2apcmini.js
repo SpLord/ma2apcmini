@@ -1,15 +1,23 @@
-//ma2apcmini v 1.4.0 by ArtGateOne  
+//ma2apcmini v 1.4.0 by ArtGateOne
 var easymidi = require('easymidi');
 var W3CWebSocket = require('websocket')
     .w3cwebsocket;
-var client = new W3CWebSocket('ws://127.0.0.1:80/'); //U can change localhost(127.0.0.1) to Your console IP address
+var MA2_URL = 'ws://127.0.0.1:80/'; //U can change localhost(127.0.0.1) to Your console IP address
+var client = null;
+
+// reconnect/shutdown state
+var intervalHandle = null;
+var shuttingDown = false;
+var reconnectAttempts = 0;
+var RECONNECT_BASE_MS = 2000;
+var RECONNECT_MAX_MS = 30000;
 
 
-//config 
-wing = 1;   //set wing 1, 2 or 3
-pageselect = 2;   //set page select mode - 0-off, 1-only exec buttons(5), 2-exec buttons and faders together(5)
-midi_in = 'APC MINI';     //set correct midi in device name
-midi_out = 'APC MINI';    //set correct midi out device name
+//config
+var wing = 1;   //set wing 1, 2 or 3
+var pageselect = 2;   //set page select mode - 0-off, 1-only exec buttons(5), 2-exec buttons and faders together(5)
+var midi_in = 'APC MINI';     //set correct midi in device name
+var midi_out = 'APC MINI';    //set correct midi out device name
 
 
 //global variables
@@ -38,7 +46,7 @@ if (wing == 1) {
 
 
 
-for (i = 48; i <= 56; i++) { //fader time set
+for (var i = 48; i <= 56; i++) { //fader time set
     faderTime[i] = process.hrtime();
 }
 
@@ -56,6 +64,7 @@ function sleep(time, callback) {
 
 //interval send data to server function
 function interval() {
+    if (!client || client.readyState !== client.OPEN) return;
     if (session > 0) {
         if (wing == 1) {
             client.send('{"requestType":"playbacks","startIndex":[100],"itemsCount":[90],"pageIndex":' + pageIndex + ',"itemsType":[3],"view":3,"execButtonViewMode":2,"buttonsViewMode":0,"session":' + session + ',"maxRequests":1}')
@@ -76,7 +85,7 @@ function interval() {
 
 //midi clear function
 function midiclear() {
-    for (i = 0; i < 90; i++) {
+    for (var i = 0; i < 90; i++) {
         ledmatrix[i] = 0;
         output.send('noteon', { note: i, velocity: 0, channel: 0 });
         sleep(10, function () { });
@@ -112,8 +121,8 @@ sleep(1000, function () {
 });
 
 
-//clear led matrix and led status - display .2 
-for (i = 0; i < 90; i++) {
+//clear led matrix and led status - display .2
+for (var i = 0; i < 90; i++) {
     output.send('noteon', { note: i, velocity: ledmatrix[i], channel: 0 });
     sleep(10, function () { });
 }
@@ -132,6 +141,7 @@ if (pageselect > 0) {
 
 //input.on('noteon', msg => console.log('noteon', msg.note, msg.velocity, msg.channel));
 input.on('noteon', function (msg) {
+    if (!client || client.readyState !== client.OPEN) return;
 
     if (msg.note >= 0 && msg.note <= 15) {
 
@@ -182,6 +192,7 @@ input.on('noteon', function (msg) {
 
 
 input.on('noteoff', function (msg) {
+    if (!client || client.readyState !== client.OPEN) return;
 
     if (msg.note >= 0 && msg.note <= 15) {
 
@@ -211,8 +222,9 @@ input.on('noteoff', function (msg) {
 });
 
 input.on('cc', function (msg) {
-    diff = process.hrtime(faderTime[msg.controller]);
-    if ((diff[0] * NS_PER_SEC + diff[1]) >= 50000000 | msg.value == 0 | msg.value == 127) {
+    if (!client || client.readyState !== client.OPEN) return;
+    var diff = process.hrtime(faderTime[msg.controller]);
+    if ((diff[0] * NS_PER_SEC + diff[1]) >= 50000000 || msg.value == 0 || msg.value == 127) {
 
         faderTime[msg.controller] = process.hrtime();
 
@@ -234,26 +246,76 @@ input.on('cc', function (msg) {
 
 console.log("Connecting to grandMA2 ...");
 //WEBSOCKET-------------------
-client.onerror = function () {
-    console.log('Connection Error');
-};
 
-client.onopen = function () {
-    console.log('WebSocket Client Connected');
-};
+function scheduleReconnect() {
+    if (shuttingDown) return;
+    var delay = Math.min(
+        RECONNECT_MAX_MS,
+        RECONNECT_BASE_MS * Math.pow(2, reconnectAttempts)
+    );
+    reconnectAttempts++;
+    console.log('Reconnecting to grandMA2 in ' + Math.round(delay / 1000) + 's (attempt ' + reconnectAttempts + ')...');
+    setTimeout(connect, delay);
+}
 
-client.onclose = function () {
-    console.log('Client Closed');
-    for (i = 0; i < 90; i++) {
-        output.send('noteon', { note: i, velocity: 0, channel: 0 });
-        sleep(10, function () { });
+function clearLeds() {
+    for (var n = 0; n < 90; n++) {
+        output.send('noteon', { note: n, velocity: 0, channel: 0 });
     }
-    input.close();
-    output.close();
-    process.exit();
-};
+}
 
-client.onmessage = function (e) {
+function connect() {
+    if (shuttingDown) return;
+
+    // reset session/state so the reconnected client re-runs login
+    session = 0;
+    request = 0;
+    if (intervalHandle) {
+        clearInterval(intervalHandle);
+        intervalHandle = null;
+    }
+    interval_on = 0;
+
+    client = new W3CWebSocket(MA2_URL);
+    attachHandlers();
+}
+
+function attachHandlers() {
+    client.onerror = function () {
+        console.log('Connection Error');
+        // onclose fires next; reconnect is scheduled there
+    };
+
+    client.onopen = function () {
+        console.log('WebSocket Client Connected');
+        reconnectAttempts = 0;
+    };
+
+    client.onclose = function () {
+        console.log('Client Closed');
+        if (intervalHandle) {
+            clearInterval(intervalHandle);
+            intervalHandle = null;
+        }
+        interval_on = 0;
+        session = 0;
+
+        if (shuttingDown) {
+            clearLeds();
+            try { input.close(); } catch (e) {}
+            try { output.close(); } catch (e) {}
+            process.exit();
+            return;
+        }
+        // visible feedback that we lost the link
+        clearLeds();
+        scheduleReconnect();
+    };
+
+    client.onmessage = onMessage;
+}
+
+function onMessage(e) {
 
     request = request + 1;
 
@@ -285,6 +347,7 @@ client.onmessage = function (e) {
         if (obj.session) {
             if (obj.session == -1) {
                 console.log("Please turn on Web Remote, and set Web Remote password to \"remote\"");
+                shuttingDown = true;
                 midiclear();
                 input.close();
                 output.close();
@@ -302,7 +365,7 @@ client.onmessage = function (e) {
         if (obj.responseType == "login" && obj.result == true) {
             if (interval_on == 0) {
                 interval_on = 1;
-                setInterval(interval, 100);//80
+                intervalHandle = setInterval(interval, 100);//80
             }
             console.log("...LOGGED");
             console.log("SESSION " + session);
@@ -326,14 +389,15 @@ client.onmessage = function (e) {
         }
 
         if (obj.responseType == "playbacks") {
+          try {
 
             if (obj.responseSubType == 3) {//Button LED
                 if (wing == 1) {
                     var j = 56;
                     var l = 0;
-                    for (k = 0; k < 6; k++) {
+                    for (var k = 0; k < 6; k++) {
 
-                        for (i = 0; i < 5; i++) {
+                        for (var i = 0; i < 5; i++) {
                             var m = 3;
                             if (obj.itemGroups[0].items[l][i].isRun == 1) {
                                 m = 1 + blackout;
@@ -350,7 +414,7 @@ client.onmessage = function (e) {
                             j++;
                         }
                         l++;
-                        for (i = 0; i < 3; i++) {
+                        for (var i = 0; i < 3; i++) {
                             var m = 3;
                             if (obj.itemGroups[0].items[l][i].isRun == 1) {
                                 m = 1 + blackout;
@@ -372,9 +436,9 @@ client.onmessage = function (e) {
                 } else if (wing == 2) {
                     var j = 56;
                     var l = 1;
-                    for (k = 0; k < 6; k++) {
+                    for (var k = 0; k < 6; k++) {
 
-                        for (i = 2; i < 5; i++) {
+                        for (var i = 2; i < 5; i++) {
                             var m = 3;
                             if (obj.itemGroups[0].items[l][i].isRun == 1) {
                                 m = 1 + blackout;
@@ -391,7 +455,7 @@ client.onmessage = function (e) {
                             j++;
                         }
                         l++;
-                        for (i = 0; i < 5; i++) {
+                        for (var i = 0; i < 5; i++) {
                             var m = 3;
                             if (obj.itemGroups[0].items[l][i].isRun == 1) {
                                 m = 1 + blackout;
@@ -414,9 +478,9 @@ client.onmessage = function (e) {
                 } else if (wing == 3) {
                     var j = 56;
                     var l = 0;
-                    for (k = 0; k < 6; k++) {
+                    for (var k = 0; k < 6; k++) {
 
-                        for (i = 0; i < 5; i++) {
+                        for (var i = 0; i < 5; i++) {
                             var m = 3;
                             if (obj.itemGroups[0].items[l][i].isRun == 1) {
                                 m = 1 + blackout;
@@ -433,7 +497,7 @@ client.onmessage = function (e) {
                             j++;
                         }
                         l++;
-                        for (i = 0; i < 3; i++) {
+                        for (var i = 0; i < 3; i++) {
                             var m = 3;
                             if (obj.itemGroups[0].items[l][i].isRun == 1) {
                                 m = 1 + blackout;
@@ -665,6 +729,38 @@ client.onmessage = function (e) {
                     }
                 }
             }
+          } catch (err) {
+            console.warn('playbacks parse error:', err && err.message);
+          }
         }
     }
-};
+}
+
+// kick off the first connection now that all handlers are wired up
+connect();
+
+
+function shutdown(signal) {
+    shuttingDown = true;
+    interval_on = 0;
+    if (intervalHandle) {
+        clearInterval(intervalHandle);
+        intervalHandle = null;
+    }
+    console.log(signal + ' -> shutting down');
+    try { midiclear(); } catch (e) {}
+    try { if (client) client.close(); } catch (e) {}
+    try { input.close(); } catch (e) {}
+    try { output.close(); } catch (e) {}
+    process.exit(0);
+}
+
+process.on('SIGINT', function () { shutdown('SIGINT'); });
+process.on('SIGHUP', function () { shutdown('SIGHUP'); });
+process.on('SIGTERM', function () { shutdown('SIGTERM'); });
+
+process.on('uncaughtException', function (err) {
+    console.error('Uncaught exception:', err && err.stack ? err.stack : err);
+    // do not exit; reconnect logic handles disconnects, and crashing here
+    // would leave the LEDs stuck on the pad
+});
