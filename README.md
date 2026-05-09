@@ -1,225 +1,176 @@
 # ma2apcmini
-Nodejs code program - to control grandMA2 via web remote
 
-use Akai APC mini midi controller or Akai APC mini mk2 - free - led feedback
+Control a **grandMA2** lighting console from an **Akai APC mini** (or **APC mini mk2**) MIDI grid controller, with LED feedback. Runs on Windows, macOS or Linux as a small Node.js process that talks to the console's Web Remote over WebSocket.
 
+> **Fork notice.** This is [SpLord/ma2apcmini](https://github.com/SpLord/ma2apcmini), a fork of the original project by [ArtGateOne](https://github.com/ArtGateOne/ma2apcmini). All credit for the original code, MIDI/MA2 protocol work and color decoding goes to ArtGateOne. This fork adds an audit pass with auto-reconnect, more defensive error handling, and a tidier README — see *Changes in this fork* below.
 
+---
 
-HOW TO!
+## Hardware
 
+- An Akai **APC mini** *or* **APC mini mk2** (both supported by separate scripts).
+- A computer running grandMA2 onPC, or network access to a grandMA2 console.
+- USB cable from the APC mini to the host running this script.
 
-Download and install NodeJS version 14.17 from https://nodejs.org/dist/v14.17.0/node-v14.17.0-x64.msi
+The mk2 version supports the full RGB pad palette; the original mk1 uses the limited green/red/yellow LED set.
 
-Download my code archive & unrar to c: (or where U want)
+## Requirements
 
+- **grandMA2** 3.3+ with the **Web Remote** feature enabled. The very old MA2 onPC (e.g. 3.1.2.5) has no Web Remote and will **not** work.
+- **Node.js 14.17.0 or newer** ([download](https://nodejs.org/)).
+- A user account on the grandMA2 console named `apcmini` with password `remote` (the script logs in with these credentials — see *Configuration* if you want to change them).
 
-Start grandMA2
+## Quick start
 
-Add user "apcmini" - password "remote"
+```bash
+git clone https://github.com/SpLord/ma2apcmini.git
+cd ma2apcmini/ma2apcmini
+npm install
+```
 
-Tunr on web remote. (remotes - login enabled)
+Then on the console side:
 
-Set node.exe as default tool to open .js file
+1. Start grandMA2.
+2. Add a user `apcmini` with password `remote`.
+3. Open **Setup ▸ Console ▸ Global Settings** and enable **Web Remote (Login enabled)**.
 
-double click on icon  ma2apcmini.js (for apc mini)
+Plug in your APC mini and run the script that matches your hardware:
 
-or if u have mk2 model
+| Pad | Command |
+| --- | --- |
+| APC mini (mk1)  | `npm start` (or `node ma2apcmini.js`) |
+| APC mini mk2    | `npm run start:mk2` |
+| APC mini mk2 — Faders edition (wing 3 default) | `npm run start:mk2-faders` |
 
- ma2apcmini_mk2.js
+The script prints all detected MIDI inputs and outputs at startup, so you can confirm the device names. If nothing happens, see *Troubleshooting* below.
 
+## Configuration
 
----------------------------------
+Open the script that matches your hardware in any text editor. The config block lives at the top:
 
+### Common (all variants)
 
- 
-If need config 
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MA2_URL` | `ws://127.0.0.1:80/` | WebSocket URL of the grandMA2 console. Change to `ws://<console-ip>:80/` to talk to a separate console. |
+| `wing` | `1` | Which executor wing to mirror. See *Wing modes*. |
+| `pageselect` | `1` (mk2) / `2` (mk1) | `0` = off, `1` = scene-launch buttons change exec page only, `2` = exec page **and** fader page together. |
+| `midi_in` / `midi_out` | `APC MINI` / `APC mini mk2` | Exact MIDI device names as listed at startup. |
 
-Edit ma2apcmini.js (use notepad)
+### mk2 only
 
-find this lines
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `control_onpc_page` | `1` | When `1`, page-select buttons also send MA2 commands to switch the on-screen executor page. |
+| `brightness` | `6` | Pad brightness `0`–`6`, only used in `autocolor=0`. |
+| `color_scheme` | `0` | `0` = Default (Amber/Green), `1` = Dark (Gray/Green), `2` = Extra (Blue/Red). Only used in `autocolor=0`. |
+| `autocolor` | `3` | LED color source — see *Autocolor modes*. |
+| `blink` | `0` | `1` = let running executors blink (only in `autocolor=0`). |
 
+### Autocolor modes (mk2)
 
-//config 
+| Mode | Behavior |
+| --- | --- |
+| `0` | Two-color scheme (configurable). Solid LEDs for programmed/empty/running. |
+| `1` | Each pad LED matches the executor's **appearance** color (closest match in the APC mini mk2 palette). Brightness is fixed. |
+| `2` | Full RGB via SysEx — pad shows the executor color exactly. Running pads get extra brightness. |
+| `3` | Hybrid: `2`-color for executors that have no appearance set, full RGB otherwise. *(Default — usually what you want.)* |
 
-wing = 1;   //set wing 1, 2 or 3 mode
+## Wing modes
 
-pageselect = 1;   //set page select mode - 0-off, 1-only exec buttons(5), 2-exec buttons and faders together(5)
+The `wing` setting determines which executors are visible on the 8×8 grid.
 
-midi_in = 'APC MINI';     //set correct midi in device name
+### wing = 1 (default)
 
-midi_out = 'APC MINI';    //set correct midi out device name 
+Executor matrix (3 × 5 view):
 
-
-mk2 version and mk2 color
-
-//config
-const wing = 1; //set wing 1, 2, or 3
-const pageselect = 1; //set page select mode - 0-off, 1-only exec buttons , 2-exec buttons and faders
-const control_onpc_page = 1; // change pages onpc 0=off, 1=on
-const midi_in = "APC mini mk2"; //set correct midi in device name
-const midi_out = "APC mini mk2"; //set correct midi out device name
-const brightness = 6; //led brightness 0-6 (work in autocolor = 0)
-const color_scheme = 0; //color scheme - 0 = Default(AmberGreen) , 1 - dark (GrayGreen), 2 = extra (BlueRed)
-const autocolor = 0; //xecutors color from apperance - 0 = off, 1 = ON, 2 = ON (full color from apperance - no brighness), 3 MIX - 2color + Autocolor (full color)
-const blink = 0; //no color Executor blink 1=on, 0=off (work in autocolor = 0)
-
-
---------------------------------
-WING MODES
-
-
-WING = 1
-
-Executors (3 x 5 view)
-
+```
 101 - 108
-
 116 - 123
-
 131 - 138
-
-...
-
+   ...
 176 - 183
+```
 
-faders
+Faders: `1`–`8` plus grand master.
 
-1 - 8 + grand master fader
+### wing = 2
 
+Executor matrix:
 
-
-
-WING = 2
-
-Ececutors (3 x 5 view)
-
+```
 108 - 115
-
 123 - 130
-
 139 - 145
-
-...
-
+   ...
 183 - 190
+```
 
-faders
+Faders: `8`–`15` plus Speed Master 1; the shift button **learns** Speed Master 3.
 
-8 - 15 + speed master 1 + lern (shift button)
+### wing = 3
 
+Executor matrix (extended layout):
 
-
-
-WING = 3
-
-Executors ( wing 1 - 2 x 5 view)
-
+```
 131 - 140
-
 141 - 150
-
 151 - 160
+   ...
+181 - 190
+```
 
-...
+Faders: `16`–`23` plus grand master.
 
-191 - 190
+## Pad layout (mk1)
 
-faders
+- **Executor matrix** (top 6 × 8): yellow if programmed, green if running.
+- **Fader rows** (3 × 8): yellow if programmed, green if running.
+- **Scene-launch buttons** (right side): page select 1–5.
+- **Last fader**: grand master.
 
-16 - 23 + grand master fader
+mk2 is similar but uses the full RGB palette via SysEx — the pads pick up the executor's appearance color.
 
+## Tips
 
--------------------------------
+Turn off the autofix option for action buttons so the script can drive them — in the MA2 command line:
 
-
-If U want connect to console:
-
-find this line
-
-var client = new W3CWebSocket('ws://localhost:80/');
-
-and change localhost:80 to console IP Addres
-
-if u have any problems with connection - try change localhost to 127.0.0.1
-
--------------------------------- 
-
-
-AKAI APC CONTROL
-
-
-Executors ( 6 x 8 )
-
-Color Yellow - if programed
-
-Color Green - if run
-
-
-Faders ( 3 x 8 )
-
-Color Yellow if programed
-
-Color Green if run
-
-
-
-SCENE LAUCH BUTTONS ON RIGHT SIDE
-
-Select PAGE 1-8
-
-
-last fader - Grand Master
-
-
-
----------
-
-
-If you get undefined 1 error (onPC version does not support this functionality)
-
-
-This code will not work with the older PC version of GrandMA2 (like 3.1.2.5) because this version does not have webremote control,
-
-
-U can use this code to control show only - not for programming
-
-------------------------
-
-
-!!! Program not work with old ma2onpc
-
-!! Program not work - if any executor have more then 1 row ! (thx Philipp Darpe) (only old apc mini vesrion)
-
-v.1.7.x
-When the code starts, the Akai displays the active mode in a graphical form.
-Mk2 code received the wing=3 mode in a slightly modified form.
-In this mode, all faders 1–9 are supported.
-
-The buttons above them control the executor assigned to each fader (the last fader acts as a shift button and does not have LED feedback).
-
-The entire 8x8 executor panel handles action buttons in a 2-row by 5-button view,
-which provides full utilization of the MIDI controller with these buttons.
-
-v.2.0.x
-Fixed color decode and combined executors
-Add Autocolor 2 mode (full rgb)
-
-v.2.1
-Fixed close terminal function
-Change dark mode to color_scheme
-
-Add one mor scheme (Blue ReD)
-
-Add new Autocolor mode 2
-Is mixed 2 color and multicolor (executor with default apperance use 2 color scheme)
-
-WORK IN PROGRESS .... 
-
---------------------
-
-Tips
-
-Turn off autofix option for Action Buttons - use command
-
+```
 Assign Executor 101 Thru 190 /Autofix = "Off"
+```
 
+For multi-row executors, use the latest variant of the script — older versions had trouble with combined executors.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| `MIDI IN/OUT "..." not found` | Device name mismatch. Copy the exact name from the list printed at startup into `midi_in` / `midi_out`. |
+| `Please run MA2, enable Remote Login...` | The Web Remote isn't running, or the user `apcmini` / password `remote` doesn't exist. |
+| `Connection Error` repeating | The console's IP isn't reachable. Check `MA2_URL` and that the console is on the same network. The script will keep retrying with backoff (2s → 30s). |
+| LEDs work briefly, then go dark and reconnect | The console rebooted, lost network, or the Web Remote was reset. Reconnect should kick in automatically. If it gets stuck, please file a bug. |
+| Drops once, then sits forever doing nothing | Make sure you're on the fork, not the original — the upstream version exits on disconnect by design. |
+
+## Limitations
+
+- Will **not** work with old MA2 onPC versions that lack Web Remote (e.g. 3.1.2.5).
+- The login uses a hard-coded MD5 hash of the password `remote`. If your console requires a different password, edit the `password` field in the login send line.
+
+## Changes in this fork
+
+Compared to upstream `v2.1.4`, this fork adds:
+
+- **Auto-reconnect** on grandMA2 disconnect (exponential backoff 2 → 30 s) — both mk1 and mk2 stay alive instead of exiting on the first hiccup.
+- **Signal handlers** (SIGINT / SIGTERM / SIGHUP) for clean shutdown without leaving LEDs lit.
+- **mk2 startup-check fix**: the "MIDI OUT not found" error path used to throw a `ReferenceError` instead of showing the friendly message.
+- **Color-velocity map** de-duplicated: seven common HEX values (#FF0000, #00FF00, #0000FF, …) were silently mapped to animation patterns; pads now show the intended solid colors.
+- **Defensive parsing** of `playbacks` payloads — a malformed reply no longer crashes the process; it logs once and recovers on the next tick.
+- **Tighter scoping**: removed implicit globals, replaced bitwise-OR with logical-OR in the fader debounce, and tracked the polling timer so it can be cleared on disconnect.
+- **README** rewritten in proper Markdown.
+- **package.json** with real metadata and `npm start` scripts.
+
+See `git log` for the per-commit detail.
+
+## License
+
+ISC — same as the upstream project. See [LICENSE](LICENSE) if present.
