@@ -1,20 +1,34 @@
 {
   "name": "ma2apcmini",
-  "version": "1.4.0",
-  "description": "none",
+  "version": "2.2.0",
+  "description": "Control grandMA2 (Web Remote) from an Akai APC mini / APC mini mk2 with LED feedback.",
   "main": "ma2apcmini.js",
   "scripts": {
-    "test": "none"
+    "start": "node ma2apcmini.js",
+    "start:mk2": "node ma2apcmini_mk2.js",
+    "start:mk2-faders": "node ma2apcmini_mk2_Faders.js"
   },
   "repository": {
     "type": "git",
-    "url": "none"
+    "url": "https://github.com/SpLord/ma2apcmini.git"
   },
   "keywords": [
-    "none"
+    "grandma2",
+    "ma2",
+    "apc-mini",
+    "apc-mini-mk2",
+    "akai",
+    "midi",
+    "lighting"
   ],
   "author": "ArtGateOne",
+  "contributors": [
+    "SpLord (fork: reconnect/audit pass)"
+  ],
   "license": "ISC",
+  "engines": {
+    "node": ">=14.17.0"
+  },
   "dependencies": {
     "easymidi": "^3.1.0",
     "websocket": "^1.0.34"
