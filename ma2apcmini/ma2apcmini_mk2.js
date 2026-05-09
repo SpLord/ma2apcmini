@@ -232,7 +232,7 @@ const availableOutputs = easymidi.getOutputs();
 
 if (!availableInputs.includes(midi_in)) {
   console.error(
-    `❌ MIDI IN "${midi_in}" nie znaleziony. Dostępne:`,
+    `MIDI IN "${midi_in}" not found. Available inputs:`,
     availableInputs
   );
   process.exit(1);
@@ -240,8 +240,8 @@ if (!availableInputs.includes(midi_in)) {
 
 if (!availableOutputs.includes(midi_out)) {
   console.error(
-    `❌ MIDI OUT "${midiName}" nie znaleziony. Dostępne:`,
-    availableInputs
+    `MIDI OUT "${midi_out}" not found. Available outputs:`,
+    availableOutputs
   );
   process.exit(1);
 }
