@@ -1,7 +1,15 @@
 //ma2apcmini mk2 v 2.1.4 - by ArtGateOne
 var easymidi = require("easymidi");
 var W3CWebSocket = require("websocket").w3cwebsocket;
-var client = new W3CWebSocket("ws://127.0.0.1:80/"); //U can change localhost(127.0.0.1) to Your console IP address
+var MA2_URL = "ws://127.0.0.1:80/"; //U can change localhost(127.0.0.1) to Your console IP address
+var client = null;
+
+// reconnect/shutdown state
+var intervalHandle = null;
+var shuttingDown = false;
+var reconnectAttempts = 0;
+const RECONNECT_BASE_MS = 2000;
+const RECONNECT_MAX_MS = 30000;
 
 //config
 const wing = 1; //set wing 1, 2, or 3
@@ -154,6 +162,7 @@ function sleep(time, callback) {
 
 //interval send data to server function
 function interval() {
+  if (!client || client.readyState !== client.OPEN) return;
   if (session > 0) {
     if (wing == 1 || wing == 3) {
       client.send(
@@ -274,6 +283,7 @@ if (pageselect > 0) {
 
 //input.on('noteon', msg => console.log('noteon', msg.note, msg.velocity, msg.channel));
 input.on("noteon", function (msg) {
+  if (!client || client.readyState !== client.OPEN) return;
   if (msg.note >= 0 && msg.note <= 15) {
     if (wing == 3) {
       client.send(
@@ -405,6 +415,7 @@ input.on("noteon", function (msg) {
 });
 
 input.on("noteoff", function (msg) {
+  if (!client || client.readyState !== client.OPEN) return;
   if (msg.note >= 0 && msg.note <= 15) {
     if (wing == 3) {
       client.send(
@@ -499,7 +510,8 @@ input.on("noteoff", function (msg) {
 });
 
 input.on("cc", function (msg) {
-  diff = process.hrtime(faderTime[msg.controller]);
+  if (!client || client.readyState !== client.OPEN) return;
+  var diff = process.hrtime(faderTime[msg.controller]);
   if (
     (diff[0] * NS_PER_SEC + diff[1] >= 50000000) |
     (msg.value == 0) |
@@ -571,26 +583,82 @@ input.on("cc", function (msg) {
 
 console.log("Connecting to grandMA2 ...");
 //WEBSOCKET-------------------
-client.onerror = function () {
-  console.log("Connection Error");
-};
 
-client.onopen = function () {
-  console.log("WebSocket Client Connected");
-};
+function scheduleReconnect() {
+  if (shuttingDown) return;
+  var delay = Math.min(
+    RECONNECT_MAX_MS,
+    RECONNECT_BASE_MS * Math.pow(2, reconnectAttempts)
+  );
+  reconnectAttempts++;
+  console.log(
+    "Reconnecting to grandMA2 in " +
+      Math.round(delay / 1000) +
+      "s (attempt " +
+      reconnectAttempts +
+      ")..."
+  );
+  setTimeout(connect, delay);
+}
 
-client.onclose = function () {
-  console.log("Client Closed");
-  for (i = 0; i < 119; i++) {
-    output.send("noteon", { note: i, velocity: 0, channel: 0 });
-    sleep(10, function () {});
+function clearLeds() {
+  for (var n = 0; n < 119; n++) {
+    output.send("noteon", { note: n, velocity: 0, channel: 0 });
   }
-  input.close();
-  output.close();
-  process.exit();
-};
+}
 
-client.onmessage = function (e) {
+function connect() {
+  if (shuttingDown) return;
+
+  // reset session/state so the reconnected client re-runs login
+  session = 0;
+  request = 0;
+  if (intervalHandle) {
+    clearInterval(intervalHandle);
+    intervalHandle = null;
+  }
+  interval_on = 0;
+
+  client = new W3CWebSocket(MA2_URL);
+  attachHandlers();
+}
+
+function attachHandlers() {
+  client.onerror = function () {
+    console.log("Connection Error");
+    // onclose fires next; reconnect is scheduled there
+  };
+
+  client.onopen = function () {
+    console.log("WebSocket Client Connected");
+    reconnectAttempts = 0;
+  };
+
+  client.onclose = function () {
+    console.log("Client Closed");
+    if (intervalHandle) {
+      clearInterval(intervalHandle);
+      intervalHandle = null;
+    }
+    interval_on = 0;
+    session = 0;
+
+    if (shuttingDown) {
+      clearLeds();
+      try { input.close(); } catch (e) {}
+      try { output.close(); } catch (e) {}
+      process.exit();
+      return;
+    }
+    // visible feedback that we lost the link
+    clearLeds();
+    scheduleReconnect();
+  };
+
+  client.onmessage = onMessage;
+}
+
+function onMessage(e) {
   if (request >= 9) {
     client.send('{"session":' + session + "}");
     client.send(
@@ -628,6 +696,7 @@ client.onmessage = function (e) {
         console.log(
           'Please run MA2, enable Remote Login , and add user "apcmini", password "remote"'
         );
+        shuttingDown = true;
         midiclear();
         input.close();
         output.close();
@@ -645,7 +714,7 @@ client.onmessage = function (e) {
     if (obj.responseType == "login" && obj.result == true) {
       if (interval_on == 0) {
         interval_on = 1;
-        setInterval(interval, 100); //80
+        intervalHandle = setInterval(interval, 100); //80
       }
       console.log("...LOGGED");
       console.log("SESSION " + session);
@@ -836,7 +905,10 @@ client.onmessage = function (e) {
       }
     }
   }
-};
+}
+
+// kick off the first connection now that all handlers are wired up
+connect();
 
 function led_feedback(i, j, l) {
   if (autocolor == 1) {
@@ -1227,8 +1299,9 @@ function drawMatrixAsciiColors(matrix) {
 }
 
 process.on("uncaughtException", (err) => {
-  console.error("💥 Nieobsłużony wyjątek:", err);
-  setTimeout(() => process.exit(1), 1000); // daj czas na przeczytanie
+  console.error("Uncaught exception:", err && err.stack ? err.stack : err);
+  // do not exit; reconnect logic handles disconnects, and crashing here
+  // would leave the LEDs stuck on the pad
 });
 
 function drawMatrixColorBlocks(matrix) {
@@ -1438,37 +1511,21 @@ function adjustHexBrightness(hexColor, request) {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
-process.on("SIGINT", () => {
+function shutdown(signal) {
+  shuttingDown = true;
   interval_on = 0;
-  console.log("CTRL+C -> awaryjne wyjście");
+  if (intervalHandle) {
+    clearInterval(intervalHandle);
+    intervalHandle = null;
+  }
+  console.log(signal + " -> awaryjne wyjście");
   midiclear();
-  client.close();
-  input.close();
-  output.close();
-  process.exit(1); // kod błędu
-});
+  try { if (client) client.close(); } catch (e) {}
+  try { input.close(); } catch (e) {}
+  try { output.close(); } catch (e) {}
+  process.exit(1);
+}
 
-process.on("SIGHUP", () => {
-  interval_on = 0;
-  console.log("CTRL+C -> awaryjne wyjście");
-  midiclear();
-  client.close();
-  input.close();
-  output.close();
-  process.exit(1); // kod błędu
-});
-
-process.on("SIGTERM", () => {
-  interval_on = 0;
-  console.log("CTRL+C -> awaryjne wyjście");
-  midiclear();
-  client.close();
-  input.close();
-  output.close();
-  process.exit(1); // kod błędu
-});
-
-process.on("uncaughtException", (err) => {
-  console.error("Nieobsłużony wyjątek:", err.message);
-  // Możesz tu np. spróbować ponownie połączyć z kontrolerem
-});
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGHUP", () => shutdown("SIGHUP"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
