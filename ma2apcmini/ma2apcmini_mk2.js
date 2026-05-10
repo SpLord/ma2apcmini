@@ -1,15 +1,19 @@
 //ma2apcmini mk2 v 2.1.4 - by ArtGateOne
 var easymidi = require("easymidi");
 var W3CWebSocket = require("websocket").w3cwebsocket;
-var MA2_URL = "ws://127.0.0.1:80/"; //U can change localhost(127.0.0.1) to Your console IP address
+var MA2_URL = "ws://127.0.0.1:80/?ma=1"; //U can change localhost(127.0.0.1) to Your console IP address. The ?ma=1 query is what the official web remote uses.
 var client = null;
 
 // reconnect/shutdown state
 var intervalHandle = null;
+var heartbeatHandle = null;
+var lastMessageAt = 0;
 var shuttingDown = false;
 var reconnectAttempts = 0;
 const RECONNECT_BASE_MS = 2000;
 const RECONNECT_MAX_MS = 30000;
+const HEARTBEAT_INTERVAL_MS = 1250;
+const WATCHDOG_TIMEOUT_MS = 5000;
 
 //config
 const wing = 1; //set wing 1, 2, or 3
@@ -607,6 +611,36 @@ function clearLeds() {
   }
 }
 
+function startHeartbeat() {
+  stopHeartbeat();
+  lastMessageAt = Date.now();
+  heartbeatHandle = setInterval(function () {
+    if (!client || client.readyState !== client.OPEN) return;
+    // ping
+    try {
+      client.send('{"session":' + session + "}");
+    } catch (e) {
+      /* close handler will clean up */
+    }
+    // watchdog: if the desk hasn't responded in WATCHDOG_TIMEOUT_MS, force a reconnect
+    if (Date.now() - lastMessageAt > WATCHDOG_TIMEOUT_MS) {
+      console.log(
+        "Watchdog: no response from grandMA2 for " +
+          Math.round((Date.now() - lastMessageAt) / 1000) +
+          "s, forcing reconnect"
+      );
+      try { client.close(); } catch (e) {}
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+}
+
+function stopHeartbeat() {
+  if (heartbeatHandle) {
+    clearInterval(heartbeatHandle);
+    heartbeatHandle = null;
+  }
+}
+
 function connect() {
   if (shuttingDown) return;
 
@@ -632,10 +666,12 @@ function attachHandlers() {
   client.onopen = function () {
     console.log("WebSocket Client Connected");
     reconnectAttempts = 0;
+    startHeartbeat();
   };
 
   client.onclose = function () {
     console.log("Client Closed");
+    stopHeartbeat();
     if (intervalHandle) {
       clearInterval(intervalHandle);
       intervalHandle = null;
@@ -659,15 +695,7 @@ function attachHandlers() {
 }
 
 function onMessage(e) {
-  if (request >= 9) {
-    client.send('{"session":' + session + "}");
-    client.send(
-      '{"requestType":"getdata","data":"set,clear,solo,high","session":' +
-        session +
-        ',"maxRequests":1}'
-    );
-    request = 0;
-  }
+  lastMessageAt = Date.now();
 
   if (typeof e.data === "string") {
     obj = JSON.parse(e.data);
@@ -675,6 +703,17 @@ function onMessage(e) {
     if (obj.status == "server ready") {
       console.log("SERVER READY");
       client.send('{"session":0}');
+    }
+
+    if (obj.responseType == "connections_limit_reached") {
+      console.log(
+        "grandMA2 web remote connection limit reached. Free a slot in Setup -> Console -> Global Settings."
+      );
+      shuttingDown = true;
+      try { client.close(); } catch (e) {}
+      try { input.close(); } catch (e) {}
+      try { output.close(); } catch (e) {}
+      process.exit(2);
     }
     if (obj.forceLogin == true) {
       console.log("LOGIN ...");
@@ -738,8 +777,6 @@ function onMessage(e) {
     }
 
     if (obj.responseType == "playbacks") {
-      request = request + 1;
-
       if (obj.responseSubType == 3) {
         if (wing == 1 || wing == 2) {
           const matrix = buildMatrix(obj);
@@ -1507,16 +1544,25 @@ function adjustHexBrightness(hexColor, request) {
 function shutdown(signal) {
   shuttingDown = true;
   interval_on = 0;
+  stopHeartbeat();
   if (intervalHandle) {
     clearInterval(intervalHandle);
     intervalHandle = null;
   }
-  console.log(signal + " -> awaryjne wyjście");
+  console.log(signal + " -> shutting down");
   midiclear();
+  // tell the desk we're going away (per the WebSocket API spec)
+  try {
+    if (client && client.readyState === client.OPEN) {
+      client.send(
+        '{"requestType":"close","session":' + session + ',"maxRequests":0}'
+      );
+    }
+  } catch (e) {}
   try { if (client) client.close(); } catch (e) {}
   try { input.close(); } catch (e) {}
   try { output.close(); } catch (e) {}
-  process.exit(1);
+  process.exit(0);
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
