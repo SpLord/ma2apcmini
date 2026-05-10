@@ -160,7 +160,11 @@ For multi-row executors, use the latest variant of the script — older versions
 
 Compared to upstream `v2.1.4`, this fork adds:
 
+- **Heartbeat + watchdog** — a 1.25s keepalive ping plus a 5s silence-detector force-closes the socket so the reconnect logic actually fires when the network drops. Without this the upstream code (and a "naive" reconnect) can sit in a half-dead socket for hours before TCP keepalive kicks in.
 - **Auto-reconnect** on grandMA2 disconnect (exponential backoff 2 → 30 s) — both mk1 and mk2 stay alive instead of exiting on the first hiccup.
+- **Spec-aligned WebSocket URL** — uses the official `?ma=1` query parameter the MA2 web remote uses.
+- **Connection-limit detection** — handles the `connections_limit_reached` response type with a clear log instead of looping forever in failed login.
+- **Clean session shutdown** — sends the spec-defined `{requestType:"close",...}` before tearing down the socket on SIGINT/SIGTERM.
 - **Signal handlers** (SIGINT / SIGTERM / SIGHUP) for clean shutdown without leaving LEDs lit.
 - **mk2 startup-check fix**: the "MIDI OUT not found" error path used to throw a `ReferenceError` instead of showing the friendly message.
 - **Color-velocity map** de-duplicated: seven common HEX values (#FF0000, #00FF00, #0000FF, …) were silently mapped to animation patterns; pads now show the intended solid colors.

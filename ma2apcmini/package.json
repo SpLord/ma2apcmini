@@ -1,6 +1,6 @@
 {
   "name": "ma2apcmini",
-  "version": "2.2.0",
+  "version": "2.2.0-rc2",
   "description": "Control grandMA2 (Web Remote) from an Akai APC mini / APC mini mk2 with LED feedback.",
   "main": "ma2apcmini.js",
   "scripts": {
