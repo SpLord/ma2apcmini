@@ -777,6 +777,11 @@ function onMessage(e) {
     }
 
     if (obj.responseType == "playbacks") {
+      // pulsing counter for running-executor brightness in adjustHexBrightness;
+      // range 1..9 keeps the pad visible at the dimmest frame (factor 1/9 ≈ 0.11).
+      // Without this, request stays 0 and running pads collapse to #000000 (LED off).
+      request = (request % 9) + 1;
+
       if (obj.responseSubType == 3) {
         if (wing == 1 || wing == 2) {
           const matrix = buildMatrix(obj);
