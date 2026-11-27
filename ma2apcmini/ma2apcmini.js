@@ -4,17 +4,37 @@ var W3CWebSocket = require('websocket')
     .w3cwebsocket;
 var MA2_URL = 'ws://127.0.0.1:80/?ma=1'; //U can change localhost(127.0.0.1) to Your console IP address. The ?ma=1 query is what the official web remote uses.
 var client = null;
+var VERSION = (function () {
+    try { return require("./package.json").version; } catch (e) { return "?"; }
+})();
+
 
 // reconnect/shutdown state
 var intervalHandle = null;
 var heartbeatHandle = null;
+var reconnectTimer = null;
+var connectTimer = null;
 var lastMessageAt = 0;
+var lastPlaybacksAt = 0;
+var openedAt = 0;
+var loggedIn = false;
 var shuttingDown = false;
 var reconnectAttempts = 0;
+var nextReconnectMinMs = 0;
 var RECONNECT_BASE_MS = 2000;
 var RECONNECT_MAX_MS = 30000;
+var RECONNECT_SLOW_MS = 15000; // after "limit reached", remote login off, login refused
 var HEARTBEAT_INTERVAL_MS = 1250;
-var WATCHDOG_TIMEOUT_MS = 5000;
+var WATCHDOG_TIMEOUT_MS = 5000; // no message at all from the desk
+var CONNECT_TIMEOUT_MS = 8000; // TCP/WebSocket handshake
+var LOGIN_TIMEOUT_MS = 10000; // socket open but login never completed
+var PLAYBACKS_TIMEOUT_MS = 10000; // logged in, but no executor data (stale session)
+
+// APC mini (MIDI) supervision
+var MIDI_POLL_MS = 2000; // check port list + send identity probe
+var MIDI_PROBE_TIMEOUT_MS = 10000; // device answered probes before, now silent -> reopen
+var LED_REFRESH_MS = 30000; // forget LED cache so a power-cycled pad gets repainted
+var STATUS_INTERVAL_MS = 300000; // periodic status line
 
 
 //config
@@ -92,59 +112,194 @@ function midiclear() {
     for (var i = 0; i < 90; i++) {
         ledmatrix[i] = 0;
         output.send('noteon', { note: i, velocity: 0, channel: 0 });
-        sleep(10, function () { });
+        sleep(10, function () {});
     }
     return;
 }
 
+function log(msg) {
+    console.log(new Date().toLocaleTimeString() + ' ' + msg);
+}
 
 //clear terminal
 //console.log('\033[2J');
 
 //display info
-console.log("Akai APC mini MA2 WING " + wing);
-console.log(" ");
+console.log('ma2apcmini v' + VERSION);
+console.log('Akai APC mini MA2 WING ' + wing);
+console.log(' ');
 
 //display all midi devices
-console.log("Midi IN");
-console.log(easymidi.getInputs());
-console.log("Midi OUT");
-console.log(easymidi.getOutputs());
-
-console.log(" ");
-
-console.log("Connecting to midi device " + midi_in);
-
-//open midi device
-var input = new easymidi.Input(midi_in);
-var output = new easymidi.Output(midi_out);
-
-//sleep 1000
-sleep(1000, function () {
-    // executes after one second, and blocks the thread
-});
-
-
-//clear led matrix and led status - display .2
-for (var i = 0; i < 90; i++) {
-    output.send('noteon', { note: i, velocity: ledmatrix[i], channel: 0 });
-    sleep(10, function () { });
+try {
+    console.log('Midi IN');
+    console.log(easymidi.getInputs());
+    console.log('Midi OUT');
+    console.log(easymidi.getOutputs());
+} catch (e) {
+    console.log('Cannot list MIDI devices: ' + (e && e.message));
 }
 
+console.log(' ');
 
-//turn on page select buttons
-if (pageselect > 0) {
-    output.send('noteon', { note: 82, velocity: 1, channel: 0 });
-    output.send('noteon', { note: 83, velocity: 0, channel: 0 });
-    output.send('noteon', { note: 84, velocity: 0, channel: 0 });
-    output.send('noteon', { note: 85, velocity: 0, channel: 0 });
-    output.send('noteon', { note: 86, velocity: 0, channel: 0 });
+//MIDI DEVICE-----------------
+// The APC mini can vanish at any time (USB unplugged, hub/USB power saving,
+// driver hiccup). easymidi/RtMidi does not tell us when that happens - the
+// input just goes silent. So we supervise it: poll the port list, probe the
+// device with a MIDI identity request, and reopen + repaint when needed.
+var input = null;
+var midiOut = null;
+var midiReady = false;
+var midiOpenedOnce = false;
+var midiProbeSupported = false; // set once the device answered an identity request
+var lastProbeReplyAt = 0;
+var lastMidiInAt = 0;
+var lastLedRefreshAt = 0;
+var midiSendCount = 0;
+
+// output.send() is used all over this file. This wrapper keeps those calls
+// harmless while the APC is gone and notices when the port dies under us.
+var output = {
+    send: function (type, msg) {
+        if (!midiReady || !midiOut) return;
+        try {
+            midiOut.send(type, msg);
+            midiSendCount++;
+        } catch (e) {
+            midiLost('MIDI send failed (' + (e && e.message) + ')');
+        }
+    },
+    close: function () {},
+};
+
+function midiPortsPresent() {
+    try {
+        return (
+            easymidi.getInputs().includes(midi_in) &&
+            easymidi.getOutputs().includes(midi_out)
+        );
+    } catch (e) {
+        return false;
+    }
 }
 
+function openMidi() {
+    if (!midiPortsPresent()) return false;
+    try {
+        input = new easymidi.Input(midi_in);
+        midiOut = new easymidi.Output(midi_out);
+    } catch (e) {
+        log('Opening APC mini failed: ' + (e && e.message));
+        closeMidi();
+        return false;
+    }
+    input.on('noteon', onNoteOn);
+    input.on('noteoff', onNoteOff);
+    input.on('cc', onCc);
+    input.on('sysex', onSysex);
+    midiReady = true;
+    lastProbeReplyAt = Date.now();
+    return true;
+}
 
+function closeMidi() {
+    midiReady = false;
+    if (input) {
+        try { input.removeAllListeners(); } catch (e) {}
+        try { input.close(); } catch (e) {}
+    }
+    if (midiOut) {
+        try { midiOut.close(); } catch (e) {}
+    }
+    input = null;
+    midiOut = null;
+}
 
+function midiLost(reason) {
+    if (!midiReady) return;
+    log(reason + ' -> waiting for APC mini to come back ...');
+    closeMidi();
+}
+
+function onSysex(msg) {
+    var b = msg && msg.bytes;
+    // universal identity reply: F0 7E <dev> 06 02 ...
+    if (b && b[1] === 0x7e && b[3] === 0x06 && b[4] === 0x02) {
+        midiProbeSupported = true;
+        lastProbeReplyAt = Date.now();
+    }
+}
+
+function midiWatch() {
+    if (shuttingDown) return;
+    if (!midiReady) {
+        if (openMidi()) {
+            log('APC mini "' + midi_in + '" connected');
+            initPads(!midiOpenedOnce);
+            midiOpenedOnce = true;
+        }
+        return;
+    }
+    if (!midiPortsPresent()) {
+        midiLost('APC mini disconnected');
+        return;
+    }
+    if (
+        midiProbeSupported &&
+        Date.now() - lastProbeReplyAt > MIDI_PROBE_TIMEOUT_MS
+    ) {
+        // must answer again after the reopen before this check is re-armed,
+        // so a device that simply stops answering probes is reopened only once
+        midiProbeSupported = false;
+        midiLost('APC mini stopped answering');
+        return;
+    }
+    if (Date.now() - lastLedRefreshAt > LED_REFRESH_MS) {
+        resetLedCache();
+    }
+    output.send('sysex', [0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]); // identity request
+}
+
+// forget what we think the pads show, so the next update repaints everything
+function resetLedCache() {
+    lastLedRefreshAt = Date.now();
+    ledmatrix.fill(-1);
+}
+
+function showPageSelect() {
+    if (pageselect > 0) {
+        for (var n = 82; n <= 86; n++) {
+            output.send('noteon', {
+                note: n,
+                velocity: n === pageIndex + 82 ? 1 : 0,
+                channel: 0,
+            });
+        }
+    }
+}
+
+function initPads(first) {
+    if (first) {
+        //sleep 1000
+        sleep(1000, function () {
+            // executes after one second, and blocks the thread
+        });
+
+        //clear led matrix and led status - display .2
+        for (var i = 0; i < 90; i++) {
+            output.send('noteon', { note: i, velocity: ledmatrix[i], channel: 0 });
+            sleep(10, function () {});
+        }
+    } else {
+        clearLeds();
+        resetLedCache();
+    }
+
+    //turn on page select buttons
+    showPageSelect();
+}
 //input.on('noteon', msg => console.log('noteon', msg.note, msg.velocity, msg.channel));
-input.on('noteon', function (msg) {
+function onNoteOn(msg) {
+    lastMidiInAt = Date.now();
     if (!client || client.readyState !== client.OPEN) return;
 
     if (msg.note >= 0 && msg.note <= 15) {
@@ -192,10 +347,11 @@ input.on('noteon', function (msg) {
     }
 
 
-});
+}
 
 
-input.on('noteoff', function (msg) {
+function onNoteOff(msg) {
+    lastMidiInAt = Date.now();
     if (!client || client.readyState !== client.OPEN) return;
 
     if (msg.note >= 0 && msg.note <= 15) {
@@ -223,9 +379,10 @@ input.on('noteoff', function (msg) {
         }
     }
 
-});
+}
 
-input.on('cc', function (msg) {
+function onCc(msg) {
+    lastMidiInAt = Date.now();
     if (!client || client.readyState !== client.OPEN) return;
     var diff = process.hrtime(faderTime[msg.controller]);
     if ((diff[0] * NS_PER_SEC + diff[1]) >= 50000000 || msg.value == 0 || msg.value == 127) {
@@ -243,44 +400,77 @@ input.on('cc', function (msg) {
             client.send('{"requestType":"playbacks_userInput","execIndex":' + buttons[msg.controller - 48] + ',"pageIndex":' + pageIndex2 + ',"faderValue":' + faderValue[msg.value] + ',"type":1,"session":' + session + ',"maxRequests":0}');
         }
     }
-});
+}
 
 
 
 
-console.log("Connecting to grandMA2 ...");
 //WEBSOCKET-------------------
+// Everything below keeps retrying forever: grandMA2 may be closed, restarting,
+// the network may drop, or the desk may silently drop our session. None of
+// that should end the program - the pads just go dark until we are back.
 
 function scheduleReconnect() {
     if (shuttingDown) return;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
     var delay = Math.min(
         RECONNECT_MAX_MS,
         RECONNECT_BASE_MS * Math.pow(2, reconnectAttempts)
     );
+    if (delay < nextReconnectMinMs) delay = nextReconnectMinMs;
+    nextReconnectMinMs = 0;
     reconnectAttempts++;
-    console.log('Reconnecting to grandMA2 in ' + Math.round(delay / 1000) + 's (attempt ' + reconnectAttempts + ')...');
-    setTimeout(connect, delay);
+    log(
+        "Reconnecting to grandMA2 in " +
+            Math.round(delay / 1000) +
+            "s (attempt " +
+            reconnectAttempts +
+            ")..."
+    );
+    reconnectTimer = setTimeout(function () {
+        reconnectTimer = null;
+        connect();
+    }, delay);
 }
 
 function clearLeds() {
     for (var n = 0; n < 90; n++) {
-        output.send('noteon', { note: n, velocity: 0, channel: 0 });
+        output.send("noteon", { note: n, velocity: 0, channel: 0 });
     }
 }
 
 function startHeartbeat() {
     stopHeartbeat();
     lastMessageAt = Date.now();
-    heartbeatHandle = setInterval(function () {
-        if (!client || client.readyState !== client.OPEN) return;
-        try { client.send('{"session":' + session + '}'); } catch (e) {}
-        if (Date.now() - lastMessageAt > WATCHDOG_TIMEOUT_MS) {
-            console.log('Watchdog: no response from grandMA2 for ' +
-                Math.round((Date.now() - lastMessageAt) / 1000) +
-                's, forcing reconnect');
-            try { client.close(); } catch (e) {}
+    heartbeatHandle = setInterval(heartbeatTick, HEARTBEAT_INTERVAL_MS);
+}
+
+function heartbeatTick() {
+    var ws = client;
+    if (!ws || ws.readyState !== ws.OPEN) return;
+    var now = Date.now();
+    // ping (only with a real session - "session 0" would start a new login)
+    if (session > 0) {
+        try {
+            ws.send('{"session":' + session + "}");
+        } catch (e) {
+            /* close handler will clean up */
         }
-    }, HEARTBEAT_INTERVAL_MS);
+    }
+    // watchdogs: any of these means the link is dead even if the socket looks open
+    if (now - lastMessageAt > WATCHDOG_TIMEOUT_MS) {
+        dropConnection(
+            "Watchdog: no response from grandMA2 for " +
+                Math.round((now - lastMessageAt) / 1000) +
+                "s, reconnecting"
+        );
+    } else if (!loggedIn && now - openedAt > LOGIN_TIMEOUT_MS) {
+        dropConnection("Watchdog: login to grandMA2 did not complete, reconnecting");
+    } else if (loggedIn && now - lastPlaybacksAt > PLAYBACKS_TIMEOUT_MS) {
+        dropConnection(
+            "Watchdog: grandMA2 stopped sending executor data (session lost?), reconnecting"
+        );
+    }
 }
 
 function stopHeartbeat() {
@@ -290,100 +480,162 @@ function stopHeartbeat() {
     }
 }
 
-function connect() {
-    if (shuttingDown) return;
-
-    // reset session/state so the reconnected client re-runs login
-    session = 0;
-    request = 0;
+function resetSession() {
+    stopHeartbeat();
     if (intervalHandle) {
         clearInterval(intervalHandle);
         intervalHandle = null;
     }
+    if (connectTimer) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+    }
     interval_on = 0;
-
-    client = new W3CWebSocket(MA2_URL);
-    attachHandlers();
+    session = 0;
+    request = 0;
+    loggedIn = false;
 }
 
-function attachHandlers() {
-    client.onerror = function () {
-        console.log('Connection Error');
+function connect() {
+    if (shuttingDown) return;
+
+    // reset session/state so the reconnected client re-runs login
+    resetSession();
+
+    var ws;
+    try {
+        ws = new W3CWebSocket(MA2_URL);
+    } catch (e) {
+        log("Cannot create connection to " + MA2_URL + ": " + (e && e.message));
+        scheduleReconnect();
+        return;
+    }
+    client = ws;
+    attachHandlers(ws);
+    connectTimer = setTimeout(function () {
+        connectTimer = null;
+        if (client === ws && ws.readyState === ws.CONNECTING) {
+            dropConnection("grandMA2 not reachable at " + MA2_URL + " (timeout)");
+        }
+    }, CONNECT_TIMEOUT_MS);
+}
+
+// Every handler checks that its socket is still the current one, so a late
+// event from an old, already dropped socket cannot tear down the new link.
+function attachHandlers(ws) {
+    ws.onerror = function () {
+        if (ws === client) log("Connection Error");
         // onclose fires next; reconnect is scheduled there
     };
 
-    client.onopen = function () {
-        console.log('WebSocket Client Connected');
-        reconnectAttempts = 0;
+    ws.onopen = function () {
+        if (ws !== client) return;
+        if (connectTimer) {
+            clearTimeout(connectTimer);
+            connectTimer = null;
+        }
+        log("WebSocket Client Connected");
+        openedAt = Date.now();
         startHeartbeat();
     };
 
-    client.onclose = function () {
-        console.log('Client Closed');
-        stopHeartbeat();
-        if (intervalHandle) {
-            clearInterval(intervalHandle);
-            intervalHandle = null;
-        }
-        interval_on = 0;
-        session = 0;
-
-        if (shuttingDown) {
-            clearLeds();
-            try { input.close(); } catch (e) {}
-            try { output.close(); } catch (e) {}
-            process.exit();
-            return;
-        }
-        // visible feedback that we lost the link
-        clearLeds();
-        scheduleReconnect();
+    ws.onclose = function () {
+        if (ws !== client) return;
+        log("Client Closed");
+        client = null;
+        connectionLost();
     };
 
-    client.onmessage = onMessage;
+    ws.onmessage = function (e) {
+        if (ws !== client) return;
+        try {
+            onMessage(e);
+        } catch (err) {
+            // one malformed frame must not take the whole link down
+            console.error(
+                "Error handling grandMA2 message:",
+                err && err.stack ? err.stack : err
+            );
+        }
+    };
+}
+
+// Drop the current socket right away instead of waiting for the close
+// handshake, which can hang for a long time on a dead TCP link.
+function dropConnection(reason, minDelayMs) {
+    if (reason) log(reason);
+    if (minDelayMs) nextReconnectMinMs = minDelayMs;
+    var ws = client;
+    client = null;
+    if (ws) {
+        var noop = function () {};
+        ws.onopen = noop;
+        ws.onmessage = noop;
+        ws.onclose = noop;
+        ws.onerror = noop;
+        try { ws.close(); } catch (e) {}
+    }
+    connectionLost();
+}
+
+function connectionLost() {
+    resetSession();
+    if (shuttingDown) return;
+    // visible feedback that we lost the link; forget the LED cache so
+    // everything is repainted once we are back
+    clearLeds();
+    resetLedCache();
+    scheduleReconnect();
 }
 
 function onMessage(e) {
     lastMessageAt = Date.now();
 
-    if (typeof e.data === 'string') {
-
+    if (typeof e.data === "string") {
         obj = JSON.parse(e.data);
 
         if (obj.status == "server ready") {
             console.log("SERVER READY");
-            client.send('{"session":0}')
+            client.send('{"session":0}');
         }
 
         if (obj.responseType == "connections_limit_reached") {
-            console.log("grandMA2 web remote connection limit reached. Free a slot in Setup -> Console -> Global Settings.");
-            shuttingDown = true;
-            try { client.close(); } catch (e) {}
-            try { input.close(); } catch (e) {}
-            try { output.close(); } catch (e) {}
-            process.exit(2);
+            // often only temporary: right after a reconnect the desk may still hold
+            // our old session for a moment
+            dropConnection(
+                "grandMA2 web remote connection limit reached. Free a slot in Setup -> Console -> Global Settings. Retrying ...",
+                RECONNECT_SLOW_MS
+            );
+            return;
         }
         if (obj.forceLogin == true) {
             console.log("LOGIN ...");
-            session = (obj.session);
-            client.send('{"requestType":"login","username":"apcmini","password":"2c18e486683a3db1e645ad8523223b72","session":' + session + ',"maxRequests":10}')
+            session = obj.session;
+            client.send(
+                '{"requestType":"login","username":"apcmini","password":"2c18e486683a3db1e645ad8523223b72","session":' +
+                    session +
+                    ',"maxRequests":10}'
+            );
         }
 
         if (obj.session == 0) {
+            if (loggedIn) {
+                dropConnection("grandMA2 dropped our session, logging in again");
+                return;
+            }
             console.log("CONNECTION ERROR");
-            client.send('{"session":' + session + '}');
+            client.send('{"session":' + session + "}");
         }
 
         if (obj.session) {
             if (obj.session == -1) {
-                console.log("Please turn on Web Remote, and set Web Remote password to \"remote\"");
-                shuttingDown = true;
-                midiclear();
-                input.close();
-                output.close();
-                process.exit();
+                dropConnection(
+                    'Please turn on Web Remote, and set Web Remote password to "remote". Retrying ...',
+                    RECONNECT_SLOW_MS
+                );
+                return;
             } else {
-                session = (obj.session);
+                session = obj.session;
             }
         }
 
@@ -393,9 +645,12 @@ function onMessage(e) {
         }
 
         if (obj.responseType == "login" && obj.result == true) {
+            loggedIn = true;
+            reconnectAttempts = 0;
+            lastPlaybacksAt = Date.now();
             if (interval_on == 0) {
                 interval_on = 1;
-                intervalHandle = setInterval(interval, 100);//80
+                intervalHandle = setInterval(interval, 100); //80
             }
             console.log("...LOGGED");
             console.log("SESSION " + session);
@@ -404,8 +659,12 @@ function onMessage(e) {
         if (obj.responseType == "login" && obj.result == false) {
             console.log("...LOGIN ERROR");
             console.log("SESSION " + session);
+            dropConnection(
+                'Login refused - check user "apcmini" / password "remote" on the desk. Retrying ...',
+                RECONNECT_SLOW_MS
+            );
+            return;
         }
-
         if (obj.responseType == "presetTypeList") {
             //console.log("Preset Type List");
         }
@@ -419,6 +678,7 @@ function onMessage(e) {
         }
 
         if (obj.responseType == "playbacks") {
+            lastPlaybacksAt = Date.now();
           try {
 
             if (obj.responseSubType == 3) {//Button LED
@@ -766,12 +1026,43 @@ function onMessage(e) {
     }
 }
 
-// kick off the first connection now that all handlers are wired up
+function logStatus() {
+    var now = Date.now();
+    var ma = loggedIn
+        ? "logged in, session " + session + ", last data " + Math.round((now - lastPlaybacksAt) / 1000) + "s ago"
+        : client
+        ? "connecting"
+        : "offline, retrying";
+    var apc = midiReady
+        ? "connected, last key " +
+            (lastMidiInAt ? Math.round((now - lastMidiInAt) / 1000) + "s ago" : "never") +
+            ", " + Math.round(midiSendCount / (STATUS_INTERVAL_MS / 60000)) + " LED msgs/min"
+        : "not connected";
+    midiSendCount = 0;
+    log("[status] grandMA2: " + ma + " | APC mini: " + apc);
+}
+
+// kick off: open the APC mini (or wait for it), then connect to the desk
+console.log("Connecting to midi device " + midi_in);
+console.log(" ");
+if (openMidi()) {
+    initPads(true);
+    midiOpenedOnce = true;
+} else {
+    log(
+        'APC mini "' + midi_in + '" not found - waiting for it (plug it in or check midi_in/midi_out in the config) ...'
+    );
+}
+setInterval(midiWatch, MIDI_POLL_MS);
+setInterval(logStatus, STATUS_INTERVAL_MS);
+
+console.log("Connecting to grandMA2 ...");
 connect();
 
 
 function shutdown(signal) {
     shuttingDown = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
     interval_on = 0;
     stopHeartbeat();
     if (intervalHandle) {
@@ -786,8 +1077,7 @@ function shutdown(signal) {
         }
     } catch (e) {}
     try { if (client) client.close(); } catch (e) {}
-    try { input.close(); } catch (e) {}
-    try { output.close(); } catch (e) {}
+    closeMidi();
     process.exit(0);
 }
 

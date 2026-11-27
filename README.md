@@ -145,8 +145,10 @@ For multi-row executors, use the latest variant of the script — older versions
 
 | Symptom | Likely cause |
 | --- | --- |
-| `MIDI IN/OUT "..." not found` | Device name mismatch. Copy the exact name from the list printed at startup into `midi_in` / `midi_out`. |
-| `Please run MA2, enable Remote Login...` | The Web Remote isn't running, or the user `apcmini` / password `remote` doesn't exist. |
+| `APC mini "..." not found - waiting for it` | The controller isn't plugged in yet, or the name doesn't match. The script keeps waiting and picks it up as soon as it appears. If it never does, copy the exact name from the list printed at startup into `midi_in` / `midi_out`. |
+| `Please run MA2, enable Remote Login...` | The Web Remote isn't running, or the user `apcmini` / password `remote` doesn't exist. The script keeps retrying every 15 s. |
+| The window is open but nothing happens, no new log lines (Windows) | Someone clicked into the console window and Windows *QuickEdit* froze the program (the title starts with "Select"/"Auswählen"). Press `Esc` or `Enter`. Permanent fix: right-click the title bar → Properties → uncheck *QuickEdit Mode*. |
+| Pads stop reacting after a while | Check the `[status]` line (every 5 min). `APC mini: not connected` or `stopped answering` → USB problem: disable USB selective suspend / power saving for the port, avoid unpowered hubs. `grandMA2: offline, retrying` → network/console. Both recover automatically. |
 | `Connection Error` repeating | The console's IP isn't reachable. Check `MA2_URL` and that the console is on the same network. The script will keep retrying with backoff (2s → 30s). |
 | LEDs work briefly, then go dark and reconnect | The console rebooted, lost network, or the Web Remote was reset. Reconnect should kick in automatically. If it gets stuck, please file a bug. |
 | Drops once, then sits forever doing nothing | Make sure you're on the fork, not the original — the upstream version exits on disconnect by design. |
@@ -159,6 +161,11 @@ For multi-row executors, use the latest variant of the script — older versions
 ## Changes in this fork
 
 Compared to upstream `v2.1.4`, this fork adds:
+
+- **Never gives up (2.3.0)** — the script no longer exits when grandMA2 is closed, remote login is off, the connection limit is reached or the login is refused; it logs the reason and keeps retrying. Extra watchdogs catch links that look open but are dead: connect timeout (8 s), login timeout (10 s) and a *stale session* check (logged in, but no executor data for 10 s → log in again).
+- **APC mini supervision (2.3.0)** — the controller may be plugged in after start, unplugged and replugged, or go silent on USB power saving. The script polls the MIDI port list, probes the device with a MIDI identity request every 2 s, and reopens + repaints the pads when needed.
+- **Less LED traffic (2.3.0)** — mk2 used to resend every pad colour 10× per second (hundreds of SysEx messages per second). Now only changed pads are sent, plus a full repaint every 30 s.
+- **Status line (2.3.0)** — every 5 minutes: grandMA2 state, age of the last executor data, last key press on the APC, LED messages/min. Version is printed at startup.
 
 - **Heartbeat + watchdog** — a 1.25s keepalive ping plus a 5s silence-detector force-closes the socket so the reconnect logic actually fires when the network drops. Without this the upstream code (and a "naive" reconnect) can sit in a half-dead socket for hours before TCP keepalive kicks in.
 - **Auto-reconnect** on grandMA2 disconnect (exponential backoff 2 → 30 s) — both mk1 and mk2 stay alive instead of exiting on the first hiccup.
