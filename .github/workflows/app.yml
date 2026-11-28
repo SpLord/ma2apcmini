@@ -1,14 +1,15 @@
 name: app
 
 # Native app (app/): tests on every push, packages for Windows + macOS.
-# Everything runs on Linux in the Farmhaus farm: the Windows exe and the macOS
-# .app are cross-published with the .NET SDK, so no Mac/Windows runner is used.
-# A tag app-v<version> publishes a GitHub release with the packages.
+# The Windows exe and the macOS .app bundles are cross-published on Linux in the
+# Farmhaus farm. On a release tag vapp-<version> the farm Mac signs and notarizes
+# the .app bundles (farmhaus-apple, Developer ID), then a GitHub release is made.
+# The Mac only runs for release tags (Mac-Läufe sparsam).
 
 on:
   push:
     branches: ["**"]
-    tags: ["app-v*"]
+    tags: ["vapp-*"]
     paths:
       - "app/**"
       - ".github/workflows/app.yml"
@@ -19,7 +20,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -35,6 +36,8 @@ jobs:
   package:
     needs: test
     runs-on: [self-hosted, farmhaus, linux]
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -43,28 +46,72 @@ jobs:
       - name: Version
         id: v
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/app-v* ]]; then
-            echo "version=${GITHUB_REF_NAME#app-v}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/vapp-* ]]; then
+            echo "version=${GITHUB_REF_NAME#vapp-}" >> "$GITHUB_OUTPUT"
           else
             base=$(grep -oP '(?<=<Version>)[^<]+' app/Directory.Build.props)
             echo "version=${base}-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
       - name: Packages
         env:
+          V: ${{ steps.v.outputs.version }}
           # Bugsink DSN only in release builds; dev builds report nothing
-          SENTRY_DSN: ${{ startsWith(github.ref, 'refs/tags/app-v') && secrets.SENTRY_DSN || '' }}
+          SENTRY_DSN: ${{ startsWith(github.ref, 'refs/tags/vapp-') && secrets.SENTRY_DSN || '' }}
         run: |
           command -v zip >/dev/null || sudo apt-get install -y zip
-          app/build/package.sh "${{ steps.v.outputs.version }}" out
+          app/build/package.sh "$V" out
       - name: Packages in die Farm hochladen
+        env:
+          V: ${{ steps.v.outputs.version }}
         run: |
-          tar --zstd -cf "ma2apcmini-${{ steps.v.outputs.version }}.tar.zst" -C out .
-          fh-artifact upload "ma2apcmini-${{ steps.v.outputs.version }}.tar.zst" --name "ma2apcmini-app-${{ steps.v.outputs.version }}" --channel "${GITHUB_REF_NAME}"
+          set -euo pipefail
+          # unsigned .app bundles for the signing job on the Mac
+          fh-artifact upload "out/ma2apcmini-$V-mac-apps.tar" --name "ma2apcmini-mac-apps-$V" --channel "$GITHUB_REF_NAME"
+          rm "out/ma2apcmini-$V-mac-apps.tar"
+          # test builds (Windows + unsigned macOS zips) for the farm's "Builds" page
+          tar --zstd -cf "ma2apcmini-$V.tar.zst" -C out .
+          fh-artifact upload "ma2apcmini-$V.tar.zst" --name "ma2apcmini-app-$V" --channel "$GITHUB_REF_NAME"
+
+  mac-sign:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/vapp-')
+    permissions:
+      contents: read
+      id-token: write
+    uses: SpLord/farmhaus-apple/.github/workflows/apple.yml@56fbb933c07210b60fe3b22b737558bf51d39fa3 # v1.4.3
+    with:
+      distribution: developer-id
+      bundle-id: de.mtc.ma2apcmini
+      release-tag-prefix: vapp-
+      build-command: app/build/mac-sign.sh
+      artifacts-dir: release
+      artifact-name: ma2apcmini-mac
+
+  release:
+    needs: [package, mac-sign]
+    if: startsWith(github.ref, 'refs/tags/vapp-')
+    runs-on: [self-hosted, farmhaus, linux]
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pakete aus der Farm holen
+        run: |
+          set -euo pipefail
+          mkdir -p dl-win dl-mac win mac
+          fh-artifact download "ma2apcmini-app-$V" --run --output dl-win
+          tar --zstd -xf dl-win/*.tar.zst -C win
+          fh-artifact download ma2apcmini-mac --run --output dl-mac
+          for t in dl-mac/*.tar; do tar -xf "$t" -C mac; done
+          find win mac -name '*.zip' | sort
       - name: GitHub-Release
-        if: startsWith(github.ref, 'refs/tags/app-v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/*.zip \
-            --title "ma2apcmini App ${{ steps.v.outputs.version }}" \
-            --notes-file app/RELEASE_NOTES.md --prerelease
+          set -euo pipefail
+          files=("win/ma2apcmini-$V-windows-x64.zip")
+          for arch in arm64 x64; do files+=("$(find mac -name "ma2apcmini-$V-macos-$arch.zip" | head -1)"); done
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+            --title "ma2apcmini App $V" --notes-file app/RELEASE_NOTES.md --prerelease

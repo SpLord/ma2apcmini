@@ -2,7 +2,7 @@ Native App für Windows und macOS – kein Node.js mehr nötig.
 
 **Download**
 - Windows: `ma2apcmini-…-windows-x64.zip` entpacken, `ma2apcmini.exe` starten. Beim ersten Start zeigt Windows evtl. „Der Computer wurde durch Windows geschützt“ → *Weitere Informationen* → *Trotzdem ausführen* (die App ist noch nicht signiert).
-- Mac (Apple Silicon): `…-macos-arm64.zip`, Mac mit Intel: `…-macos-x64.zip`. Entpacken, `ma2apcmini.app` in *Programme* ziehen und starten. Weil die App noch nicht notarisiert ist, blockt macOS den ersten Start: dann *Systemeinstellungen → Datenschutz & Sicherheit* → ganz unten **„Trotzdem öffnen“**. Danach startet sie normal.
+- Mac (Apple Silicon): `…-macos-arm64.zip`, Mac mit Intel: `…-macos-x64.zip`. Entpacken, `ma2apcmini.app` in *Programme* ziehen und starten (signiert und von Apple notarisiert). Beim ersten Zugriff fragt macOS evtl. nach „Lokales Netzwerk“ – erlauben, sonst erreicht die App die grandMA2 nicht.
 
 **Was sie kann**
 - Erkennt APC mini und APC mini mk2 selbst und zeigt das Gerät als Live-Abbild mit denselben LED-Farben.

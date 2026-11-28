@@ -28,5 +28,7 @@ for arch in arm64 x64; do
   # zip keeps the executable bit; macOS Archive Utility unpacks it as an app
   ( cd "$OUT/stage/mac-$arch" && zip -q -r -y -9 "$OUT/ma2apcmini-$VERSION-macos-$arch.zip" ma2apcmini.app )
 done
+# the unsigned bundles for the signing job on the farm Mac (tar keeps exec bits and symlinks)
+tar -cf "$OUT/ma2apcmini-$VERSION-mac-apps.tar" -C "$OUT/stage" mac-arm64 mac-x64
 rm -rf "$OUT/stage"
 ls -la "$OUT"
