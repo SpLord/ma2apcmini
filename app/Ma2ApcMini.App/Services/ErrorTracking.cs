@@ -28,4 +28,17 @@ public static class ErrorTracking
         ErrorReporter.Handler = (e, where) => SentrySdk.CaptureException(e, s => s.SetTag("where", where));
         return sdk;
     }
+
+    public static void SendTestError()
+    {
+        try
+        {
+            throw new InvalidOperationException("Bugsink-Test aus ma2apcmini " + AppInfo.Display);
+        }
+        catch (Exception e)
+        {
+            SentrySdk.CaptureException(e, s => s.SetExtra("test", true));
+        }
+        SentrySdk.Flush(TimeSpan.FromSeconds(10));
+    }
 }

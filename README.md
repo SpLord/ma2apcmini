@@ -6,6 +6,34 @@ Control a **grandMA2** lighting console from an **Akai APC mini** (or **APC mini
 
 ---
 
+## Native app (Windows + macOS) — new in 3.0
+
+![ma2apcmini app](docs/mk2-wing1.png)
+
+A desktop app that replaces the Node scripts: no Node.js, no terminal window. Download it from the [releases](https://github.com/SpLord/ma2apcmini/releases) (`app-v…`):
+
+- **Windows:** unzip `ma2apcmini-…-windows-x64.zip`, run `ma2apcmini.exe`. The build is not code-signed yet, so SmartScreen asks once: *More info → Run anyway*.
+- **macOS:** `…-macos-arm64.zip` (Apple Silicon) or `…-macos-x64.zip` (Intel). Move `ma2apcmini.app` to *Applications*. It is not notarized yet, so macOS blocks the first start: *System Settings → Privacy & Security → Open Anyway*.
+
+What it does:
+
+- Detects APC mini (mk1) and APC mini mk2 (port name + MIDI identity reply) and shows a live replica of the device with the same LED colors.
+- Pads, buttons and faders on the replica are clickable — they reach grandMA2 exactly like the real controls, also with no device plugged in.
+- All settings in the window (desk IP, user, executor area, page select, colors, device/MIDI port); stored in `%APPDATA%\ma2apcmini` / `~/Library/Application Support/ma2apcmini`, log file next to them.
+- Keeps running in the tray/menu bar (green/amber/red icon), optional start with the computer.
+- Same never-give-up behavior as 2.3.0: reconnects to grandMA2 and reopens the APC mini after any outage.
+- `--demo` starts a simulated desk on the same computer, to try everything without grandMA2.
+
+Executor areas (*Bereich*): Wing 1, Wing 2, Wing 3 (as in the mk1 script), *Volles Raster* (all 64 pads = executors 101–178, as mk2 wing 3) and *Volles Raster, Fader 16–24* (the former Faders edition).
+
+Error tracking: release builds report crashes to our Bugsink (Sentry protocol); the DSN is baked in from the repo secret `SENTRY_DSN` at build time, or taken from the `SENTRY_DSN` environment variable. Dev builds without DSN report nothing. Device or desk outages are not reported — they are normal.
+
+Building: `app/` is a .NET 10 solution (`Ma2ApcMini.Core` protocol/mapping/LED logic, `Ma2ApcMini.Midi` DryWetMIDI, `Ma2ApcMini.App` Avalonia UI, `Ma2ApcMini.Tests`). `dotnet test app/Ma2ApcMini.Tests`, packages with `app/build/package.sh <version>` (runs on Linux for all three targets). CI: `.github/workflows/app.yml`, tag `app-v<version>` publishes a release.
+
+The Node scripts below keep working unchanged.
+
+---
+
 ## Hardware
 
 - An Akai **APC mini** *or* **APC mini mk2** (both supported by separate scripts).

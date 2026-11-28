@@ -9,6 +9,12 @@ internal static class Program
     public static int Main(string[] args)
     {
         using var errors = ErrorTracking.Init();
+        if (args.Contains("--bugsink-test"))
+        {
+            // sends one test error so the Bugsink connection can be checked after a release
+            ErrorTracking.SendTestError();
+            return 0;
+        }
         using var single = SingleInstance.TryAcquire();
         if (single is null)
         {
