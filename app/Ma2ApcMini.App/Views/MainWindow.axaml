@@ -1,0 +1,157 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Ma2ApcMini.App.ViewModels"
+        xmlns:c="using:Ma2ApcMini.App.Controls"
+        x:Class="Ma2ApcMini.App.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="{Binding Version, StringFormat='ma2apcmini {0}'}"
+        Icon="/Assets/app.png"
+        Width="1180" Height="800" MinWidth="900" MinHeight="620"
+        Background="#0E0F11"
+        WindowStartupLocation="CenterScreen">
+
+  <Window.Styles>
+    <Style Selector="TextBlock.h">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="#8B909A" />
+      <Setter Property="Margin" Value="0,18,0,8" />
+      <Setter Property="LetterSpacing" Value="0.6" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="#C4C8D0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#17181C" />
+      <Setter Property="BorderBrush" Value="#262830" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="14,12" />
+    </Style>
+    <Style Selector="ComboBox, TextBox, NumericUpDown">
+      <Setter Property="MinHeight" Value="32" />
+    </Style>
+  </Window.Styles>
+
+  <Grid ColumnDefinitions="*,440">
+
+    <!-- device preview -->
+    <Grid Grid.Column="0" RowDefinitions="*,Auto" Margin="28,24,12,18">
+      <c:ApcView x:Name="Device" Grid.Row="0"
+                 State="{Binding DeviceState}"
+                 Labels="{Binding Labels}"
+                 ShowLabels="{Binding ShowLabels}"
+                 Badge="{Binding Badge}" />
+      <DockPanel Grid.Row="1" Margin="4,14,4,0">
+        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding ShowLabels}" Content="Executor-Nummern auf den Pads" Foreground="#9AA0AA" />
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Version}" Foreground="#5E636D" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12" />
+      </DockPanel>
+    </Grid>
+
+    <!-- side panel -->
+    <Border Grid.Column="1" Background="#121316" BorderBrush="#1F2126" BorderThickness="1,0,0,0">
+      <DockPanel Margin="20,22,20,16">
+
+        <StackPanel DockPanel.Dock="Top" Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Image Source="/Assets/app.png" Width="30" Height="30" />
+            <TextBlock Text="ma2apcmini" FontSize="22" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
+            <Border Background="#22252C" CornerRadius="8" Padding="8,2" VerticalAlignment="Center">
+              <TextBlock Text="{Binding Version}" FontSize="12" Foreground="#AEB3BC" />
+            </Border>
+          </StackPanel>
+
+          <Border Classes="card">
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+              <Ellipse Grid.RowSpan="2" Width="12" Height="12" Margin="0,0,12,0" VerticalAlignment="Center" Fill="{Binding MaColor}" />
+              <TextBlock Grid.Column="1" Text="{Binding MaTitle}" FontWeight="SemiBold" FontSize="15" Foreground="White" />
+              <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding MaDetail}" FontSize="12" Foreground="#9AA0AA" TextWrapping="Wrap" Margin="0,2,0,0" />
+            </Grid>
+          </Border>
+          <Border Classes="card">
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+              <Ellipse Grid.RowSpan="2" Width="12" Height="12" Margin="0,0,12,0" VerticalAlignment="Center" Fill="{Binding ApcColor}" />
+              <TextBlock Grid.Column="1" Text="{Binding ApcTitle}" FontWeight="SemiBold" FontSize="15" Foreground="White" />
+              <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding ApcDetail}" FontSize="12" Foreground="#9AA0AA" TextWrapping="Wrap" Margin="0,2,0,0" />
+            </Grid>
+          </Border>
+        </StackPanel>
+
+        <TabControl Margin="0,12,0,0" Padding="0">
+          <TabItem Header="Einstellungen" FontSize="15">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="0,0,10,12">
+
+                <TextBlock Classes="h" Text="GRANDMA2" />
+                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+                  <TextBlock Classes="label" Text="IP-Adresse" />
+                  <Grid Grid.Column="1" ColumnDefinitions="*,8,96">
+                    <TextBox Text="{Binding MaHost}" Watermark="127.0.0.1" />
+                    <NumericUpDown Grid.Column="2" Value="{Binding MaPort}" Minimum="1" Maximum="65535" FormatString="0" ShowButtonSpinner="False" />
+                  </Grid>
+                  <TextBlock Grid.Row="1" Classes="label" Text="Benutzer" />
+                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding User}" />
+                  <TextBlock Grid.Row="2" Classes="label" Text="Passwort" />
+                  <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Password}" PasswordChar="•" RevealPassword="False" />
+                </Grid>
+
+                <TextBlock Classes="h" Text="BELEGUNG" />
+                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                  <TextBlock Classes="label" Text="Bereich" />
+                  <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding LayoutOptions}" SelectedItem="{Binding Layout}" />
+                  <TextBlock Grid.Row="1" Classes="label" Text="Seitenwahl" />
+                  <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding PageSelectOptions}" SelectedItem="{Binding PageSelect}" />
+                  <CheckBox Grid.Row="2" Grid.Column="1" IsChecked="{Binding ControlDeskPage}" Content="Seite am Pult mitschalten" />
+                </Grid>
+
+                <TextBlock Classes="h" Text="FARBEN" />
+                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+                  <TextBlock Classes="label" Text="Modus" />
+                  <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding ColorModeOptions}" SelectedItem="{Binding ColorMode}" IsEnabled="{Binding IsMk2}" />
+                  <TextBlock Grid.Row="1" Classes="label" Text="Farbschema" />
+                  <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding ColorSchemeOptions}" SelectedItem="{Binding ColorScheme}" IsEnabled="{Binding IsMk2}" />
+                  <TextBlock Grid.Row="2" Classes="label" Text="Helligkeit" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="6" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Brightness}" IsEnabled="{Binding IsMk2}" />
+                  <CheckBox Grid.Row="3" Grid.Column="1" IsChecked="{Binding Blink}" Content="Laufende Executors ohne Farbe pulsieren" IsEnabled="{Binding IsMk2}" />
+                </Grid>
+                <TextBlock Text="Das APC mini (mk1) kennt nur Grün, Rot und Gelb – die Farbeinstellungen gelten für das mk2."
+                           IsVisible="{Binding !IsMk2}" Foreground="#8B909A" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0" />
+
+                <TextBlock Classes="h" Text="GERÄT" />
+                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto" RowSpacing="8">
+                  <TextBlock Classes="label" Text="Modell" />
+                  <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding DeviceOptions}" SelectedItem="{Binding Device}" />
+                  <TextBlock Grid.Row="1" Classes="label" Text="MIDI-Port" />
+                  <ComboBox x:Name="PortBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Ports}" SelectedItem="{Binding MidiPort}" />
+                </Grid>
+
+                <TextBlock Classes="h" Text="PROGRAMM" />
+                <StackPanel Spacing="6">
+                  <CheckBox IsChecked="{Binding Autostart}" IsEnabled="{Binding AutostartSupported}" Content="Mit dem Computer starten" />
+                  <CheckBox IsChecked="{Binding StartMinimized}" Content="Beim Start nur das Symbol neben der Uhr zeigen" />
+                </StackPanel>
+                <TextBlock Text="Fenster schließen beendet das Programm nicht – es läuft im Hintergrund weiter. Beenden über das Symbol neben der Uhr."
+                           Foreground="#8B909A" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0" />
+              </StackPanel>
+            </ScrollViewer>
+          </TabItem>
+
+          <TabItem Header="Protokoll" FontSize="15">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Bottom" Text="{Binding LogFile, StringFormat='Logdatei: {0}'}" Foreground="#5E636D" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
+              <ListBox x:Name="LogList" ItemsSource="{Binding Log}" Background="#0E0F11" FontFamily="Cascadia Mono, Menlo, Consolas, monospace" FontSize="12">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="#C4C8D0" />
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </DockPanel>
+          </TabItem>
+        </TabControl>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>
