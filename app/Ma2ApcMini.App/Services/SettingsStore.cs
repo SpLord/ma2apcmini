@@ -15,9 +15,6 @@ public sealed class SettingsStore(string path)
 
     public static SettingsStore Default() => new(System.IO.Path.Combine(AppInfo.DataDir, "settings.json"));
 
-    /// <summary>Separate file for --demo, so the demo desk's port never ends up in the real settings.</summary>
-    public static SettingsStore Demo() => new(System.IO.Path.Combine(AppInfo.DataDir, "settings-demo.json"));
-
     public string Path { get; } = path;
 
     public AppSettings Load()

@@ -85,7 +85,16 @@
               <StackPanel Margin="0,0,10,12">
 
                 <TextBlock Classes="h" Text="GRANDMA2" />
-                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+                <Border Classes="card" Margin="0,0,0,10" Padding="12,8">
+                  <DockPanel>
+                    <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding DemoDesk}" OnContent="" OffContent="" />
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="Demo-Pult" FontWeight="SemiBold" Foreground="White" />
+                      <TextBlock Text="Simulierte grandMA2 auf diesem Computer – alles ausprobieren ohne Pult und ohne APC." FontSize="12" Foreground="#9AA0AA" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8" IsEnabled="{Binding !DemoDesk}">
                   <TextBlock Classes="label" Text="IP-Adresse" />
                   <Grid Grid.Column="1" ColumnDefinitions="*,8,96">
                     <TextBox Text="{Binding MaHost}" Watermark="127.0.0.1" />

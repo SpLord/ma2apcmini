@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Ma2ApcMini.Core.Demo;
 using Ma2ApcMini.Core.Device;
 using Ma2ApcMini.Core.Ma2;
 using Ma2ApcMini.Core.Mapping;
@@ -39,6 +40,7 @@ public sealed class ApcEngine : IAsyncDisposable
     private DateTimeOffset _nextLedRefresh;
     private DateTimeOffset _nextStatusLog;
     private Task? _loop;
+    private DemoDesk? _demo;
 
     public ApcEngine(AppSettings settings, IMidiBackend? midiBackend, Ma2Timings? timings = null, Func<DateTimeOffset>? now = null)
     {
@@ -49,6 +51,7 @@ public sealed class ApcEngine : IAsyncDisposable
         _renderer = new LedRenderer(_map, _settings);
         _router = new InputRouter(_map, _settings);
 
+        if (_settings.DemoDesk) StartDemo();
         _ma = new Ma2Client(Endpoint, PollRequests, timings);
         _ma.Log += Log;
         _ma.StateChanged += OnMaStateChanged;
@@ -102,7 +105,9 @@ public sealed class ApcEngine : IAsyncDisposable
         {
             var old = _settings;
             _settings = settings;
-            reconnect = old.MaUrl != settings.MaUrl || old.User != settings.User || old.Password != settings.Password;
+            reconnect = old.MaUrl != settings.MaUrl || old.User != settings.User || old.Password != settings.Password
+                || old.DemoDesk != settings.DemoDesk;
+            if (settings.DemoDesk && _demo is null) StartDemo();
             if (old.Device != settings.Device)
             {
                 (_model, _modelSource) = ResolveModel(_midi?.IsConnected == true ? _midi.Model : null,
@@ -113,9 +118,11 @@ public sealed class ApcEngine : IAsyncDisposable
         _midi?.SetPreferredPort(settings.MidiPort);
         if (reconnect)
         {
-            Log("Verbindungsdaten geändert, verbinde neu mit " + settings.MaUrl);
+            Log(settings.DemoDesk ? "Demo-Pult eingeschaltet (simulierte grandMA2 auf diesem Computer)"
+                : "Verbindungsdaten geändert, verbinde neu mit " + settings.MaUrl);
             _ma.ReconnectNow();
         }
+        if (!settings.DemoDesk) StopDemo();
         PublishStatus();
     }
 
@@ -124,7 +131,7 @@ public sealed class ApcEngine : IAsyncDisposable
         lock (_gate)
         {
             return new EngineStatus(_ma.State, _ma.Session, _ma.LastPlaybacksAt, _midi?.IsConnected == true,
-                _midi?.PortName, _model, _modelSource, _lastKeyAt, _router.ButtonPage, _router.FaderPage);
+                _midi?.PortName, _model, _modelSource, _lastKeyAt, _router.ButtonPage, _router.FaderPage, _settings.DemoDesk);
         }
     }
 
@@ -170,6 +177,7 @@ public sealed class ApcEngine : IAsyncDisposable
             foreach (var note in _map.Profile.LedNotes()) _midi?.Send(note, LedCommand.Off);
         }
         await _ma.DisposeAsync().ConfigureAwait(false);
+        StopDemo();
         _midi?.Dispose();
         _stop.Dispose();
     }
@@ -193,7 +201,31 @@ public sealed class ApcEngine : IAsyncDisposable
 
     private Ma2Endpoint Endpoint()
     {
-        lock (_gate) return new Ma2Endpoint(_settings.MaUrl, _settings.User, _settings.Password);
+        lock (_gate)
+        {
+            if (_settings.DemoDesk && _demo is not null)
+            {
+                return new Ma2Endpoint($"ws://127.0.0.1:{_demo.Port}/?ma=1", _settings.User, _settings.Password);
+            }
+            return new Ma2Endpoint(_settings.MaUrl, _settings.User, _settings.Password);
+        }
+    }
+
+    private void StartDemo()
+    {
+        _demo = new DemoDesk();
+        _demo.Start();
+    }
+
+    private void StopDemo()
+    {
+        DemoDesk? demo;
+        lock (_gate)
+        {
+            demo = _demo;
+            _demo = null;
+        }
+        if (demo is not null) _ = demo.DisposeAsync().AsTask();
     }
 
     private IEnumerable<string> PollRequests(int session)

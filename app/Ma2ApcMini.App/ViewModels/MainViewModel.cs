@@ -46,6 +46,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _startMinimized;
     [ObservableProperty] private bool _autostart;
     [ObservableProperty] private bool _showLabels = true;
+    [ObservableProperty] private bool _demoDesk;
 
     // ---- state ----
     [ObservableProperty] private DeviceState? _deviceState;
@@ -128,7 +129,7 @@ public sealed partial class MainViewModel : ObservableObject
             case nameof(MaHost) or nameof(MaPort) or nameof(User) or nameof(Password) or nameof(Layout)
                 or nameof(PageSelect) or nameof(ControlDeskPage) or nameof(ColorMode) or nameof(ColorScheme)
                 or nameof(Brightness) or nameof(Blink) or nameof(Device) or nameof(MidiPort)
-                or nameof(StartMinimized) or nameof(Autostart):
+                or nameof(StartMinimized) or nameof(Autostart) or nameof(DemoDesk):
                 ScheduleSave();
                 break;
         }
@@ -158,6 +159,7 @@ public sealed partial class MainViewModel : ObservableObject
         StartMinimized = StartMinimized,
         Autostart = Autostart,
         ShowLabels = ShowLabels,
+        DemoDesk = DemoDesk,
     };
 
     private void SaveNow()
@@ -198,6 +200,7 @@ public sealed partial class MainViewModel : ObservableObject
         StartMinimized = s.StartMinimized;
         Autostart = s.Autostart;
         ShowLabels = s.ShowLabels;
+        DemoDesk = s.DemoDesk;
         _loading = false;
     }
 
@@ -227,6 +230,11 @@ public sealed partial class MainViewModel : ObservableObject
         var host = _engine.Settings.MaHost;
         switch (s.MaState)
         {
+            case MaState.Online when s.Demo:
+                MaTitle = "Demo-Pult aktiv";
+                MaDetail = $"Simulierte grandMA2 · Button-Seite {s.ButtonPage + 1} · Fader-Seite {s.FaderPage + 1} · Pads anklicken schaltet Executors";
+                MaColor = Amber;
+                break;
             case MaState.Online:
                 var age = (DateTimeOffset.UtcNow - s.LastDataAt).TotalSeconds;
                 MaTitle = "grandMA2 verbunden";

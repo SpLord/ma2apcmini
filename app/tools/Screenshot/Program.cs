@@ -26,7 +26,7 @@ desk.Start();
 void Shoot(string name, AppSettings settings, Action<ApcEngine>? play = null)
 {
     var store = new SettingsStore(Path.Combine(Path.GetTempPath(), $"ma2apcmini-shot-{name}.json"));
-    var engine = new ApcEngine(settings with { MaHost = "127.0.0.1", MaPort = desk.Port }, midiBackend: null);
+    var engine = new ApcEngine(settings with { DemoDesk = true }, midiBackend: null);
     var vm = new MainViewModel(engine, store, midi: null);
     var window = new MainWindow(vm) { Width = 1280, Height = 860 };
     Console.WriteLine("show"); window.Show(); Console.WriteLine("shown");

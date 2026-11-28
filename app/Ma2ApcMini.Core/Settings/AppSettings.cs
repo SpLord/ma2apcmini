@@ -58,6 +58,8 @@ public sealed record AppSettings
     public string MidiPort { get; init; } = "";
     public bool StartMinimized { get; init; }
     public bool Autostart { get; init; }
+    /// <summary>Use the built-in simulated desk instead of a real grandMA2 (to try everything without a desk).</summary>
+    public bool DemoDesk { get; init; }
     /// <summary>Show executor numbers on the pads of the preview.</summary>
     public bool ShowLabels { get; init; } = true;
 

@@ -7,7 +7,6 @@ using Avalonia.Platform;
 using Ma2ApcMini.App.Services;
 using Ma2ApcMini.App.ViewModels;
 using Ma2ApcMini.App.Views;
-using Ma2ApcMini.Core.Demo;
 using Ma2ApcMini.Core.Engine;
 using Ma2ApcMini.Midi;
 
@@ -19,7 +18,6 @@ public partial class App : Application
     private MainWindow? _window;
     private TrayIcon? _tray;
     private TrayLevel? _trayLevel;
-    private DemoDesk? _demoDesk;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -28,16 +26,10 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            var demo = desktop.Args?.Contains("--demo") ?? false;
-            var store = demo ? SettingsStore.Demo() : SettingsStore.Default();
+            var store = SettingsStore.Default();
             var settings = store.Load();
-            if (demo)
-            {
-                // a simulated desk on this computer, for trying the app without grandMA2
-                _demoDesk = new DemoDesk();
-                _demoDesk.Start();
-                settings = settings with { MaHost = "127.0.0.1", MaPort = _demoDesk.Port };
-            }
+            // --demo: start with the simulated desk (same as the switch in the window)
+            if (desktop.Args?.Contains("--demo") ?? false) settings = settings with { DemoDesk = true };
             var midi = new DryWetMidiBackend();
 
             _engine = new ApcEngine(settings, midi);
@@ -117,7 +109,6 @@ public partial class App : Application
         {
             FileLog.Write("Fehler beim Beenden: " + e.Message);
         }
-        if (_demoDesk is not null) Task.Run(async () => await _demoDesk.DisposeAsync()).Wait(TimeSpan.FromSeconds(1));
         FileLog.Write("--- ma2apcmini beendet");
     }
 }

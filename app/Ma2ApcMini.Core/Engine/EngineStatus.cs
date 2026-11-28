@@ -22,6 +22,7 @@ public sealed record EngineStatus(
     ModelSource ModelSource,
     DateTimeOffset LastKeyAt,
     int ButtonPage,
-    int FaderPage);
+    int FaderPage,
+    bool Demo = false);
 
 public sealed record LogEntry(DateTimeOffset At, string Message);
