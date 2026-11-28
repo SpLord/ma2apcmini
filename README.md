@@ -13,7 +13,7 @@ Control a **grandMA2** lighting console from an **Akai APC mini** (or **APC mini
 A desktop app that replaces the Node scripts: no Node.js, no terminal window. Download it from the [releases](https://github.com/SpLord/ma2apcmini/releases) (`vapp-…`):
 
 - **Windows:** unzip `ma2apcmini-…-windows-x64.zip`, run `ma2apcmini.exe`. The build is not code-signed yet, so SmartScreen asks once: *More info → Run anyway*.
-- **macOS:** `…-macos-arm64.zip` (Apple Silicon) or `…-macos-x64.zip` (Intel). Move `ma2apcmini.app` to *Applications*. Releases from `vapp-3.0.1` on are signed and notarized (farmhaus-apple, Developer ID); allow *Local Network* access when macOS asks. (The first preview `app-v3.0.0` was not notarized: *System Settings → Privacy & Security → Open Anyway*.)
+- **macOS:** `…-macos-arm64.zip` (Apple Silicon) or `…-macos-x64.zip` (Intel). Move `ma2apcmini.app` to *Applications*. It is not notarized yet, so macOS blocks the first start: *System Settings → Privacy & Security → Open Anyway*. Allow *Local Network* access when macOS asks.
 
 What it does:
 
@@ -28,7 +28,7 @@ Executor areas (*Bereich*): Wing 1, Wing 2, Wing 3 (as in the mk1 script), *Voll
 
 Error tracking: release builds report crashes to our Bugsink (Sentry protocol); the DSN is baked in from the repo secret `SENTRY_DSN` at build time, or taken from the `SENTRY_DSN` environment variable. Dev builds without DSN report nothing. Device or desk outages are not reported — they are normal.
 
-Building: `app/` is a .NET 10 solution (`Ma2ApcMini.Core` protocol/mapping/LED logic, `Ma2ApcMini.Midi` DryWetMIDI, `Ma2ApcMini.App` Avalonia UI, `Ma2ApcMini.Tests`). `dotnet test app/Ma2ApcMini.Tests`, packages with `app/build/package.sh <version>` (runs on Linux for all three targets). CI: `.github/workflows/app.yml`; tag `vapp-<version>` signs + notarizes the macOS bundles on the farm Mac (`app/build/mac-sign.sh`) and publishes a release.
+Building: `app/` is a .NET 10 solution (`Ma2ApcMini.Core` protocol/mapping/LED logic, `Ma2ApcMini.Midi` DryWetMIDI, `Ma2ApcMini.App` Avalonia UI, `Ma2ApcMini.Tests`). `dotnet test app/Ma2ApcMini.Tests`, packages with `app/build/package.sh <version>` (runs on Linux for all three targets). CI: `.github/workflows/app.yml`; tag `vapp-<version>` publishes a prerelease. Developer ID signing via farmhaus-apple is prepared (`app/build/mac-sign.sh`) but needs a private build repo, because this repo is a public fork and farmhaus-apple is private.
 
 The Node scripts below keep working unchanged.
 

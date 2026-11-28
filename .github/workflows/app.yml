@@ -2,9 +2,7 @@ name: app
 
 # Native app (app/): tests on every push, packages for Windows + macOS.
 # The Windows exe and the macOS .app bundles are cross-published on Linux in the
-# Farmhaus farm. On a release tag vapp-<version> the farm Mac signs and notarizes
-# the .app bundles (farmhaus-apple, Developer ID), then a GitHub release is made.
-# The Mac only runs for release tags (Mac-Läufe sparsam).
+# Farmhaus farm. A release tag vapp-<version> publishes a GitHub prerelease.
 
 on:
   push:
@@ -72,23 +70,12 @@ jobs:
           tar --zstd -cf "ma2apcmini-$V.tar.zst" -C out .
           fh-artifact upload "ma2apcmini-$V.tar.zst" --name "ma2apcmini-app-$V" --channel "$GITHUB_REF_NAME"
 
-  mac-sign:
-    needs: package
-    if: startsWith(github.ref, 'refs/tags/vapp-')
-    permissions:
-      contents: read
-      id-token: write
-    uses: SpLord/farmhaus-apple/.github/workflows/apple.yml@56fbb933c07210b60fe3b22b737558bf51d39fa3 # v1.4.3
-    with:
-      distribution: developer-id
-      bundle-id: de.mtc.ma2apcmini
-      release-tag-prefix: vapp-
-      build-command: app/build/mac-sign.sh
-      artifacts-dir: release
-      artifact-name: ma2apcmini-mac
+  # macOS signing (farmhaus-apple, Developer ID) cannot run from here: this repo is a public fork
+  # and farmhaus-apple is private, and GitHub does not let public repos call private reusable
+  # workflows. app/build/mac-sign.sh + entitlements.plist are ready for a private build repo.
 
   release:
-    needs: [package, mac-sign]
+    needs: [package]
     if: startsWith(github.ref, 'refs/tags/vapp-')
     runs-on: [self-hosted, farmhaus, linux]
     permissions:
@@ -100,18 +87,14 @@ jobs:
       - name: Pakete aus der Farm holen
         run: |
           set -euo pipefail
-          mkdir -p dl-win dl-mac win mac
-          fh-artifact download "ma2apcmini-app-$V" --run --output dl-win
-          tar --zstd -xf dl-win/*.tar.zst -C win
-          fh-artifact download ma2apcmini-mac --run --output dl-mac
-          for t in dl-mac/*.tar; do tar -xf "$t" -C mac; done
-          find win mac -name '*.zip' | sort
+          mkdir -p dl out
+          fh-artifact download "ma2apcmini-app-$V" --run --output dl
+          tar --zstd -xf dl/*.tar.zst -C out
+          ls -la out
       - name: GitHub-Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          files=("win/ma2apcmini-$V-windows-x64.zip")
-          for arch in arm64 x64; do files+=("$(find mac -name "ma2apcmini-$V-macos-$arch.zip" | head -1)"); done
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+          gh release create "$GITHUB_REF_NAME" out/*.zip \
             --title "ma2apcmini App $V" --notes-file app/RELEASE_NOTES.md --prerelease
